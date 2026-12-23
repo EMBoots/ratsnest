@@ -1,6 +1,6 @@
 // The browser's side of reader.py's answers: what's taken out before anything is sent, and an answer turned into a draft.
 // No page: tested in tests/import.test.mjs.
-import { KINDS } from '../catalog.js';
+import { CABLE_TYPES, JACKETS, KINDS } from '../catalog.js';
 import { emptyDraft, norm } from './draft.js';
 
 const EDGE = 2576, PATCHES = 4784;
@@ -21,6 +21,25 @@ export function scrub(text) {
     .replace(/^(.*?(?:pass(?:word|wd|phrase|code)?s?|secret|community|psk|pre-?shared[- ]key|key-string|\bkey|\bpin|token|credentials?|md5|sha\d*|auth(?:entication)?-key|ENC)\b["']?)([\s:=|]+)\S.*$/gim, (all, a, b) => (/"removed"|>removed</.test(all) ? all : `${a}${b}<removed>`));
 }
 
+/** the question for somebody's own Claude app: what the server hands out, and what only the browser knows */
+export function askText(base, { known = [], hint = '', texts = [] } = {}) {
+  return [base, known.length && `Names already on the map:\n${known.slice(0, 400).map(n => String(n).slice(0, 80)).join('\n')}`, hint.trim() && `What I can say about it: ${hint.trim()}`,
+    texts.length && `<material>\n${texts.map(t => `${t.name}\n${scrub(t.text)}`).join('\n\n')}\n</material>`].filter(Boolean).join('\n\n');
+}
+/** what somebody copied out of the Claude app, with or without the words around it -> the same answer the API gives */
+export function readAnswer(text) {
+  const s = String(text), tries = [...[...s.matchAll(/```\w*\s*([\s\S]*?)```/g)].map(m => m[1]).reverse(), s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1)];
+  if (!s.includes('{')) throw new Error('There\'s no list in that. Copy the code block out of Claude\'s answer');
+  for (const t of tries) {
+    let a;
+    try { a = JSON.parse(t); } catch { continue; }
+    if (!Array.isArray(a?.devices) || !Array.isArray(a.cables) || a.racks) continue;
+    const at = (x) => (x && typeof x === 'object' ? { ...x, box: Number.isInteger(x.picture) ? { image: x.picture, x1: 0, y1: 0, x2: 0, y2: 0 } : null } : x);
+    return { ...a, devices: a.devices.map(at), cables: a.cables.map(at) };
+  }
+  throw new Error('That list isn\'t complete. Copy the whole code block, or ask Claude to write it out again in one piece');
+}
+
 const r4 = (n) => Math.round(n * 1e4) / 1e4;
 const clamp = (n, d) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : d);
 const text = (s, n = 80) => (typeof s === 'string' ? s.trim().slice(0, n) : '');
@@ -35,21 +54,21 @@ export function aiDraft(answer, pictures = [], first = 0) {
     return x2 - x1 > 0.002 && y2 - y1 > 0.002 ? { i: first + b.image - 1, x: r4(x1), y: r4(y1), w: r4(x2 - x1), h: r4(y2 - y1) } : { i: first + b.image - 1 };
   };
   for (const d of list(answer?.devices)) {
-    if (!d?.id || ids.has(d.id) || !KINDS[d.kind]) continue;
-    const said = text(d.name), base = said || text(d.maker_and_model, 40) || KINDS[d.kind], n = (names.get(norm(base)) || 0) + 1, key = 'a' + ids.size;
+    if (!d?.id || ids.has(String(d.id))) continue;
+    const kind = Object.hasOwn(KINDS, d.kind) ? d.kind : 'other', said = text(d.name), base = said || text(d.maker_and_model, 40) || KINDS[kind], n = (names.get(norm(base)) || 0) + 1, key = 'a' + ids.size;
     names.set(norm(base), n);
-    ids.set(d.id, key);
+    ids.set(String(d.id), key);
     out.devices.push({
-      key, name: n > 1 ? `${base} ${n}` : base, unnamed: !said, kind: d.kind, model: text(d.maker_and_model, 60), ip: text(d.ip, 45), mac: text(d.mac, 20), serial: text(d.serial), rack: text(d.rack), room: text(d.room),
+      key, name: n > 1 ? `${base} ${n}` : base, unnamed: !said, kind, model: text(d.maker_and_model, 60), ip: text(d.ip, 45), mac: text(d.mac, 20), serial: text(d.serial), rack: text(d.rack), room: text(d.room),
       u: count(d.u, 60) || undefined, height: count(d.height_u, 12) || undefined, order: count(d.order_from_top, 60) || undefined,
       ports: { rj: count(d.rj45_ports, 96), sfp: count(d.sfp_ports, 64), rough: true }, sure: clamp(d.confidence, 0.5), why: text(d.evidence, 240), pic: spot(d.box),
     });
   }
   for (const c of list(answer?.cables)) {
-    const a = ids.get(c?.from_device), b = ids.get(c?.to_device);
+    const a = ids.get(String(c?.from_device)), b = c?.to_device == null ? null : ids.get(String(c.to_device));
     if (!a || a === b) continue;
     out.cables.push({
-      a: { dev: a, port: text(c.from_port, 40) }, b: { dev: b || null, port: b ? text(c.to_port, 40) : '' }, color: text(c.color, 10), type: text(c.type, 10), label: text(c.label, 60),
+      a: { dev: a, port: text(c.from_port, 40) }, b: { dev: b || null, port: b ? text(c.to_port, 40) : '' }, color: Object.hasOwn(JACKETS, c.color) ? c.color : '', type: Object.hasOwn(CABLE_TYPES, c.type) ? c.type : '', label: text(c.label, 60),
       vlan: Number.isInteger(c.vlan) && c.vlan > 1 ? c.vlan : null, sure: clamp(c.confidence, 0.5), why: text(c.evidence, 240), pic: spot(c.box),
     });
   }

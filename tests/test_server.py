@@ -173,7 +173,7 @@ class WithPeople:
 
 class Hosted(WithPeople, unittest.TestCase):
     def test_nothing_without_signing_in(self):
-        for m, p in (("GET", "/api/sites"), ("GET", "/api/me"), ("GET", "/api/people"), ("GET", "/files/" + "a" * 24 + ".png"), ("POST", "/api/sites"), ("POST", "/api/files"),
+        for m, p in (("GET", "/api/sites"), ("GET", "/api/me"), ("GET", "/api/question/space"), ("GET", "/api/people"), ("GET", "/files/" + "a" * 24 + ".png"), ("POST", "/api/sites"), ("POST", "/api/files"),
                      ("PUT", "/api/sites/x"), ("DELETE", "/api/sites/x"), ("GET", "/css/../api/sites"), ("GET", "//api/sites"), ("GET", "/%61pi/sites")):
             code, body, _ = call(m, p, {} if m != "GET" else None)
             self.assertIn(code, (302, 401, 404), (m, p))
@@ -397,6 +397,24 @@ class Reading(WithClaude, unittest.TestCase):
             for x in [*s.get("properties", {}).values(), *s.get("anyOf", []), *([s["items"]] if "items" in s else [])]:
                 walk(x)
         walk(server.reader.SCHEMA)
+
+    def test_the_question_for_somebodys_own_claude(self):
+        server.reader.set_local_key(None)      # needs no key
+        for kind in ("space", "paper"):
+            code, got, _ = call("GET", "/api/question/" + kind)
+            schema = json.loads(got["text"].split("JSON Schema:\n")[1])
+            self.assertEqual(code, 200)
+            self.assertNotIn("{where}", got["text"])
+            self.assertNotRegex(got["text"], r"\bbox:|\"box\"|pixel")
+            for part in ("devices", "cables"):
+                item = schema["properties"][part]["items"]
+                self.assertIn("picture", item["required"])
+                self.assertEqual(sorted(item["required"]), sorted(item["properties"]))
+        self.assertIn("box", server.reader.SCHEMA["properties"]["devices"]["items"]["properties"])      # the API's own is as it was
+        for system in server.reader.PROMPTS.values():
+            self.assertNotIn("{where}", system)
+        self.assertIn("pixel coordinates", server.reader.PROMPTS["space"])
+        self.assertEqual(call("GET", "/api/question/x")[0], 400)
 
     def test_tries_again_when_it_is_worth_it(self):
         self.assertEqual(self.read((529, "busy"), play(stop="schema_enforcement_failed"), play())["state"], "done")

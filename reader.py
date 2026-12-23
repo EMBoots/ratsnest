@@ -7,6 +7,7 @@ sent until somebody presses Read, and nothing goes on a map until they've looked
   check(key)                -> the key, if Anthropic accepts it
   start(user, key, request) -> job id     the reading runs on its own thread, because Cloudflare cuts a request off after 100 seconds
   look(user, job)           -> how it's going, then the answer
+  question(kind)            -> the same question as text, for somebody who'd rather ask in their own Claude app and paste the answer back
 
 Plain HTTP on purpose: the server is standard library only. The API is described at https://platform.claude.com/docs/en/api/messages
 """
@@ -148,13 +149,16 @@ work out which device is which across all of them first, and use the clearest vi
 disappears into a bundle, a duct or behind the gear has a null to_device; don't pair it with one of the same colour on that alone.
 - Read port numbers off the print above or below the ports. If they aren't legible, count from the left, taking into account that switches usually number \
 in columns with odd ports on top, and lower the confidence.
-- box: the picture's number and the pixel coordinates, in that picture as sent, of a tight rectangle around the device's front, or around the cable's plug at \
-from_device.
+{where}
 - Leave out people, screens' contents, furniture and shelves. A UPS and a power strip count as devices; list a power lead only when you can see both its ends."""
+
+BOXES = """- box: the picture's number and the pixel coordinates, in that picture as sent, of a tight rectangle around the device's front, or around the cable's plug at \
+from_device."""
+WHICH = "- picture: the number of the picture that shows it best, counting them in the order they are attached."
 
 PAPER = COMMON + """
 
-The material is documentation: a port map, a diagram, a cable schedule, a config or notes about the network. Set box to null.
+The material is documentation: a port map, a diagram, a cable schedule, a config or notes about the network. Set {where} to null.
 - Take over names, ports, labels, VLANs and addresses as written, whatever language it is in.
 - In a table every row that says what is plugged in where is a cable. Rows marked unused or spare are not.
 - In a diagram a line between two boxes is a cable; ports are often written at its ends."""
@@ -200,7 +204,25 @@ def _question(req):
     if hint:
         ask += "\n\nWhat the person says about it: " + hint
     content.append({"type": "text", "text": ask})
-    return SPACE if kind == "space" else PAPER, content
+    return PROMPTS[kind], content
+
+
+PROMPTS = {"space": SPACE.replace("{where}", BOXES), "paper": PAPER.replace("{where}", "box")}
+
+
+def question(kind):
+    """For the Claude app, which doesn't hold an answer to a schema and may shrink a picture first: so the schema is spelled out, and a device
+    or cable names its picture instead of a place in it. app/js/import/ai.js adds what's on the map and reads the answer."""
+    if kind not in PROMPTS:
+        raise Refused("There's no such question")
+    schema = json.loads(json.dumps(SCHEMA))
+    for part in ("devices", "cables"):
+        item = schema["properties"][part]["items"]
+        item["properties"] = {("picture" if k == "box" else k): (INT if k == "box" else v) for k, v in item["properties"].items()}
+        item["required"] = list(item["properties"])
+    text = SPACE.replace("{where}", WHICH) if kind == "space" else PAPER.replace("{where}", "picture")
+    return (text + "\n\nAnswer with one JSON object in a single ```json code block, in the chat itself and not as an artifact or a file. Write out every device "
+            "and cable; don't shorten it. It has to fit this JSON Schema:\n" + json.dumps(schema, separators=(",", ":")))
 
 
 # ------------------------------------------------------------------ asking
@@ -260,7 +282,7 @@ def check(key):
 
 def _once(job, key, system, content):
     body = {"model": MODEL, "max_tokens": MAX_TOKENS, "stream": True, "system": system, "messages": [{"role": "user", "content": content}],
-            "output_config": {"effort": "high" if system is SPACE else "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
+            "output_config": {"effort": "high" if system is PROMPTS["space"] else "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
             "fallbacks": "default"}
     req = urllib.request.Request(API + "/messages", json.dumps(body).encode(), {
         **_headers(key), "Content-Type": "application/json", "anthropic-beta": "server-side-fallback-2026-07-01"})

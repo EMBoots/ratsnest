@@ -1,7 +1,7 @@
 // Import: photos, video, configs, port maps and documents in, a list to look over, then one step onto the map.
-// Configs and tables are read right here (app/js/import/). Pictures and loose documents go to Claude through the server (reader.py), and
-// only when somebody presses the button that says so.
-import { $, $$, I, KIND_ICON, esc, h, ic, on, plural, toast } from '../core.js';
+// Configs and tables are read right here (app/js/import/). Pictures and loose documents are read by Claude: through the server with the
+// person's API key (reader.py), only when they press Read, or in their own Claude app, with the question and the answer carried by hand.
+import { $, $$, I, KIND_ICON, download, esc, h, ic, on, plural, toast } from '../core.js';
 import { CABLE_TYPES, JACKETS, KINDS, isRacked, portOf, portsOf } from '../catalog.js';
 import { S, api, edit, editPages, looking, newPage, select, undo } from '../store.js';
 import { view } from '../scene.js';
@@ -9,12 +9,12 @@ import { KEY_HELP, aiKey } from './account.js';
 import { readConfig } from '../import/configs.js';
 import { build, merge, plan } from '../import/draft.js';
 import { ROLES, guess, mdTables, parseCsv, readDocx, readXlsx, tableDraft } from '../import/tables.js';
-import { aiDraft, scrub } from '../import/ai.js';
+import { aiDraft, askText, readAnswer, scrub } from '../import/ai.js';
 import { packed, pdfData, readPicture, readVideo } from '../import/media.js';
 
 const MOST_PICTURES = 16, BIG = 200 << 20;
-let st = null, box = null, n = 0;
-const fresh = () => ({ step: 'files', items: [], answers: [], pics: [], choice: { match: {}, name: {}, kind: {}, ports: {}, on: {}, to: {} }, rack: 'new', sheets: false, hint: '', edit: new Set(), pic: null, job: null, cost: 0 });
+let st = null, box = null, n = 0, ask = null;      // ask: the questions for the Claude app
+const fresh = () => ({ step: 'files', items: [], answers: [], pics: [], choice: { match: {}, name: {}, kind: {}, ports: {}, on: {}, to: {} }, rack: 'new', sheets: false, hint: '', edit: new Set(), pic: null, job: null, cost: 0, app: false });
 
 export function openImport(files) {
   if (looking()) return;
@@ -144,25 +144,73 @@ function table(i, t, k) {
 }
 function reading(ai, unread, pics) {
   const pdfs = unread.filter(i => i.pdf).length, texts = unread.filter(i => i.text).length, what = [pics && plural(pics, 'picture'), pdfs && plural(pdfs, 'PDF'), texts && plural(texts, 'text')].filter(Boolean).join(' and ');
-  if (!ai) return `<div class="imp-ai">${ic('warn')}<div><b>Reading ${pics ? 'pictures' : 'this'} needs your own API key</b><p>Photos, video and loose documents are read by Claude, Anthropic's AI. Put in your Anthropic API key to use it: <a href="${KEY_HELP}" target="_blank" rel="noopener">how to get one</a>. Configs and tables work without one.</p></div>${btn('key', 'Add your key', '', 'primary')}</div>`;
+  if (st.app && !st.job) return byHand();
+  if (!ai) return `<div class="imp-ai">${ic('search')}<div><b>Have ${what} read by Claude</b><p>Photos, video and loose documents are read by Claude, Anthropic's AI. Ask it in your own Claude app, which works with a free or paid personal account, or put in an <a href="${KEY_HELP}" target="_blank" rel="noopener">API key</a> and Ratsnest does the asking. Configs and tables need neither.</p><div class="imp-go">${btn('app', 'Use my Claude app', '', 'primary')}${btn('key', 'Add an API key')}</div></div></div>`;
   if (st.job) return `<div class="imp-ai">${ic('search')}<div><b class="going">${esc(st.job.say)}</b><p>This can take a few minutes. You can close this window and come back.</p></div>${btn('stop', 'Stop')}</div>`;
-  return `<div class="imp-ai">${ic('search')}<div><b>Have ${what} read by Claude</b><p>${[pics && (pics > 1 ? 'The pictures' : 'The picture'), pdfs && 'the PDF', texts && 'the text, without its passwords,'].filter(Boolean).join(' and ').replace(/^t/, 'T')} and your device names go to Anthropic for this${unread.some(i => i.video) ? '; the video itself and its sound don\'t' : ''}.${pdfs ? ' Passwords in a PDF go along too, so check that there are none.' : ''} ${pics > MOST_PICTURES ? `Only ${MOST_PICTURES} pictures go in at once, so the rest is read after that.` : pics ? 'Straight, sharp and close enough to read the port numbers works best.' : ''} It's paid with your key, ending in ${esc(S.me.ai.ends)}. <button type="button" class="link" data-i="key">Change it</button></p>
+  return `<div class="imp-ai">${ic('search')}<div><b>Have ${what} read by Claude</b><p>${[pics && (pics > 1 ? 'The pictures' : 'The picture'), pdfs && 'the PDF', texts && 'the text, without its passwords,'].filter(Boolean).join(' and ').replace(/^t/, 'T')} and your device names go to Anthropic for this${unread.some(i => i.video) ? '; the video itself and its sound don\'t' : ''}.${pdfs ? ' Passwords in a PDF go along too, so check that there are none.' : ''} ${pics > MOST_PICTURES ? `Only ${MOST_PICTURES} pictures go in at once, so the rest is read after that.` : pics ? 'Straight, sharp and close enough to read the port numbers works best.' : ''} It's paid with your key, ending in ${esc(S.me.ai.ends)}: <button type="button" class="link" data-i="key">Change it</button>, or <button type="button" class="link" data-i="app">use your Claude app</button> instead.</p>
     <input class="field" data-k="hint" data-hint maxlength="1000" value="${esc(st.hint)}" placeholder="Anything worth knowing? “Left rack is the ISP's”"></div>${btn('read', 'Read', '', 'primary')}</div>`;
 }
 
+/** the three steps with somebody's own Claude app */
+function byHand() {
+  const { list, pics, pdf } = batch(), later = toRead().length > list.length, video = list.some(i => i.video), texts = list.some(i => i.text);
+  return `<div class="imp-ai">${ic('search')}<div><b>Ask your own Claude app</b><p>It uses your Claude account and counts towards its limits. What you attach there goes to Anthropic, along with your device names.${pdf ? ' Passwords in a PDF go along too, so check that there are none.' : ''}${later ? ' The rest comes after this, in a chat of its own.' : ''}</p>
+    <input class="field" data-k="hint" data-hint maxlength="1000" value="${esc(st.hint)}" placeholder="Anything worth knowing? “Left rack is the ISP's”">
+    <ol class="imp-app"><li><span>Copy the question${texts ? ', which has your text in it without its passwords,' : ''} and paste it into a new chat.</span><div class="imp-go">${btn('ask', 'Copy the question', '', 'primary')}<a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a></div></li>
+    ${pics.length ? `<li><span>Attach ${video ? `${plural(pics.length, 'picture')}${pics.length > 1 ? ', in this order' : ''}. Claude doesn't take videos, so save them here first: they ${list.length > 1 ? 'include' : 'are'} the sharpest stills from yours` : pics.length > 1 ? `your ${pics.length} photos, in this order` : 'your photo'}. Then send it.</span><div class="imp-go">${btn('save', video ? 'Save the pictures' : 'Save smaller copies')}</div></li>` : pdf ? `<li><span>Attach ${esc(pdf.name)}. Then send it.</span></li>` : '<li><span>Send it.</span></li>'}
+    <li><span>Copy the code block it answers with, and paste it here.</span><textarea class="field mono" rows="4" data-k="answer" spellcheck="false" aria-label="Claude's answer"></textarea><div class="imp-go">${btn('answer', 'Use this answer', '', 'primary')}${btn('noapp', 'Back')}</div></li></ol></div></div>`;
+}
+async function openApp() {
+  try { ask ||= { space: (await api('GET', '/api/question/space')).text, paper: (await api('GET', '/api/question/paper')).text }; } catch (e) { return toast(e.message); }
+  if (st) { st.app = true; draw(); $('.imp-ai', box)?.scrollIntoView({ block: 'nearest' }); }
+}
+async function copyQuestion(b) {
+  const { kind, list } = batch(), text = askText(ask[kind], { known: S.site.devices.map(d => d.name), hint: st.hint, texts: list.filter(i => i.text) });
+  try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into a new chat with Claude'); } catch {      // no clipboard over plain http
+    const li = b.closest('li'), t = $('textarea', li) || h('<textarea class="field mono" rows="4" readonly aria-label="The question"></textarea>');
+    t.value = text;
+    li.append(t);
+    t.focus();
+    t.select();
+    toast('It\'s selected: copy it from here');
+  }
+}
+async function savePictures() {
+  for (const [i, p] of batch().pics.entries()) {
+    download(`${String(i + 1).padStart(2, '0')} ${p.name.replace(/\.\w{2,5}(?= at |$)/, '').replace(/[^\p{L}\p{N} ._-]+/gu, '-')}.jpg`, p.blob, 'image/jpeg');
+    await new Promise(r => setTimeout(r, 250));      // browsers drop downloads that come all at once
+  }
+}
+function useAnswer() {
+  const { list, pics } = batch(), t = $('[data-k=answer]', box).value;
+  if (!t.trim()) return toast('Paste Claude\'s answer first');
+  try { got(st, readAnswer(t), list, pics); } catch (e) { return toast(e.message); }
+  if (!toRead().length) st.step = 'review';
+  draw();
+}
+
 // ------------------------------------------------------------ having it read
-async function read() {
-  const mine = st, take = [], part = toRead();
+/** what goes in one go: photos and papers are asked about differently, so they go one after the other */
+function batch() {
+  const take = [], part = toRead();
   let room = MOST_PICTURES, pdf = null;
   for (const i of part) {
     if (i.pics) { if (i.pics.length <= room) { take.push(i); room -= i.pics.length; } } else if (!(i.pdf && pdf)) { take.push(i); if (i.pdf) pdf = i; }
   }
-  // photos and papers are asked about differently, so they go one after the other
-  const seen = take.filter(i => i.pics), list = seen.length ? seen : take, pics = list.flatMap(i => i.pics || []);
+  const seen = take.filter(i => i.pics), list = seen.length ? seen : take;
+  return { kind: seen.length ? 'space' : 'paper', list, pics: list.flatMap(i => i.pics || []), pdf: seen.length ? null : pdf };
+}
+function got(mine, answer, list, pics) {
+  mine.answers.push(aiDraft(answer, pics, mine.pics.length));
+  mine.pics.push(...pics);
+  list.forEach(i => { i.read = true; });
+}
+async function read() {
+  const mine = st, { kind, list, pics, pdf } = batch();
   st.job = { id: '', say: 'Sending it…' };
   draw();
   try {
-    const { job } = await api('POST', '/api/read', { kind: seen.length ? 'space' : 'paper', pictures: await Promise.all(pics.map(packed)), pdf: !seen.length && pdf ? await pdfData(pdf.pdf) : undefined, text: list.filter(i => i.text).map(i => `${i.name}\n${scrub(i.text)}`).join('\n\n') || undefined, known: S.site.devices.map(d => d.name), hint: st.hint });
+    const { job } = await api('POST', '/api/read', { kind, pictures: await Promise.all(pics.map(packed)), pdf: pdf ? await pdfData(pdf.pdf) : undefined, text: list.filter(i => i.text).map(i => `${i.name}\n${scrub(i.text)}`).join('\n\n') || undefined, known: S.site.devices.map(d => d.name), hint: st.hint });
     mine.job.id = job;
     let lost = 0;
     for (;;) {
@@ -172,10 +220,8 @@ async function read() {
       try { j = await api('GET', '/api/read/' + job); lost = 0; } catch (e) { if (e.status || ++lost > 20) throw e; continue; }
       if (j.state === 'failed') throw new Error(j.error);
       if (j.state === 'done') {
-        mine.answers.push(aiDraft(j.result, pics, mine.pics.length));
-        mine.pics.push(...pics);
+        got(mine, j.result, list, pics);
         mine.cost += j.cost || 0;
-        list.forEach(i => { i.read = true; });
         break;
       }
       mine.job.say = j.devices || j.cables ? `Found ${plural(j.devices, 'device')} and ${plural(j.cables, 'cable')} so far` : 'Looking at it…';
@@ -266,6 +312,11 @@ function click(e) {
     case 'remove': { const i = st.items.find(x => x.id === it); if (i.read) return toast('Its answer is in the list already. Start over to leave it out'); i.pics?.forEach(p => URL.revokeObjectURL(p.url)); st.items = st.items.filter(x => x !== i); return draw(); }
     case 'again': { const site = st.site; drop(); st = { ...fresh(), site }; return draw(); }
     case 'read': return read();
+    case 'app': return openApp();
+    case 'noapp': st.app = false; return draw();
+    case 'ask': return copyQuestion(b);
+    case 'save': return savePictures();
+    case 'answer': return useAnswer();
     case 'key': return aiKey(() => { if (box) draw(); });
     case 'stop': if (st.job.id) api('DELETE', '/api/read/' + st.job.id).catch(() => {}); st.job = null; return draw();
     case 'review': st.step = 'review'; $('.imp-b', box).scrollTop = 0; return draw();

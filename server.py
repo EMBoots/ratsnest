@@ -9,6 +9,7 @@
   GET  /files/<id>
   POST /api/read                have pictures or a document read (reader.py) -> {job};  GET or DELETE /api/read/<job> to follow or stop it
   PUT  /api/me/key              your own Anthropic API key  {key}  -> what /api/me says about it;  DELETE takes it out
+  GET  /api/question/space      what to ask in your own Claude app instead; or /paper for documents
   /api/me, /api/auth/…, /api/people, /api/invites    who's signed in, and the accounts (accounts.py)
 
 On your own computer it listens on 127.0.0.1 and there's no signing in. With RATSNEST_HOST set to anything else (the Docker image does)
@@ -434,6 +435,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.own_key(method)
         if AUTH and path.startswith(("/api/me/", "/api/people", "/api/invites")):
             return self.people(method, path)
+        if path.startswith("/api/question/") and get:
+            return self.send(200, {"text": reader.question(path[len("/api/question/"):])})
         if path == "/api/read" or path.startswith("/api/read/"):
             return self.read(method, path[len("/api/read/"):])
         if not get:

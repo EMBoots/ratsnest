@@ -47,7 +47,8 @@ the port, cable label, colour, type, VLAN. With a patch panel or jack column the
 addresses, serials, rack and U fills in devices. Ratsnest's own cable list CSV reads back in.
 
 ## Photos, video, PDFs and other documents
-These are read by Claude with [your own API key](#your-api-key), and they're only sent when you press **Read**.
+These are read by Claude, in one of two ways: in [your own Claude app](#with-your-claude-app), or by Ratsnest with [your API key](#your-api-key). Both
+end in the same list to look over.
 
 For good results:
 - One photo straight on for the whole rack, then close-ups of each switch and panel, near enough to read the port numbers.
@@ -55,10 +56,24 @@ For good results:
 - Labels at both ends of a cable are the surest way to have it matched. A cable that vanishes into a bundle is listed with an open end, and you
   say where it goes.
 
-Port numbers read from photos are sometimes off by one or two. Hover over a row to see the place in the photo it came from.
+Port numbers read from photos are sometimes off by one or two. Hover over a row to see the photo it came from.
+
+### With your Claude app
+Works with a personal claude.ai account, free or paid, and counts towards its limits. Add the files in the Import window, press **Use my Claude app**, and:
+
+1. **Copy the question** and paste it into a new chat with Claude.
+2. Attach the pictures in the order shown, and send it. Claude's app doesn't take videos: **Save the pictures** gives you the sharpest stills from
+   yours. A PDF you attach yourself; plain text is in the question already, without its passwords.
+3. Copy the code block Claude answers with, paste it back and press **Use this answer**.
+
+More than 16 pictures, or photos and documents together, take one chat after the other. If the answer breaks off, ask Claude to write it out again in one
+piece. The review shows which photo something came from, but not the spot in it; reading with an API key shows that too.
+
+Why by hand: Anthropic doesn't let other apps sign in with a claude.ai account. The copying keeps Ratsnest out of it.
 
 ### Your API key
-Everybody uses their own, and pays for their own readings.
+With a key it goes by itself. Everybody uses their own, and pays for their own readings. The Max, Ultra and Team plans of claude.ai come with
+[monthly API credits](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans) that can pay for it.
 
 1. Sign in at https://platform.claude.com (a Claude Console account, separate from claude.ai) and put some credit on it.
 2. **API keys → Create key**. Make it a personal key for a **single workspace**; a key for the whole organization doesn't work here. Setting a monthly spend

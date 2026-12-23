@@ -59,9 +59,9 @@ Passwords and sign-ins are stored as hashes. A sign-in lasts 30 days from the la
 left, the log shows a new setup code. The sites aren't touched.
 
 ## Reading photos, video and documents
-Import reads configs and tables by itself. For photos, video, PDFs and loose documents it asks Claude, and everybody does that with **their own**
-Anthropic API key, on their own bill. There's nothing to set in the stack: each person puts theirs in under their name (top right) → **Anthropic
-API key…**. [IMPORT.md](IMPORT.md#your-api-key) says how to get one, what it costs and what is sent.
+Import reads configs and tables by itself. Photos, video, PDFs and loose documents are read by Claude: either in somebody's
+[own Claude app](IMPORT.md#with-your-claude-app), which needs nothing here, or by Ratsnest with **their own** Anthropic API key, on
+their own bill. There's nothing to set in the stack: each person puts their key in under their name (top right) → **Anthropic API key…**. [IMPORT.md](IMPORT.md#your-api-key) says how to get one, what it costs and what is sent.
 
 - **Where the keys are:** in `accounts.json` in the data folder, readable, because the server has to send them to Anthropic. Only the server's user
   can open the file, but whoever runs the NAS or has its backups can too. Nobody sees them in Ratsnest, admins included.

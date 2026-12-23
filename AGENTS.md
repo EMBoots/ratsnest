@@ -21,6 +21,7 @@ $env:RATSNEST_AUTH=1; $env:RATSNEST_PORT=8771; $env:RATSNEST_DATA="$env:TEMP\rn"
 - **Import** ends in a draft (`app/js/import/draft.js` says what's in it) that a person looks over; no source writes to the site by itself. Configs and
   tables stay in the browser. Only `reader.py` talks to the Claude API, only after somebody presses Read, with that person's own
   key. There's no key for the whole server, and keys never go back to a browser.
+  The other way is by hand through somebody's Claude app (`askText`, `readAnswer`). Never use a claude.ai login or its tokens: Anthropic doesn't allow it.
 - A new `.py` module goes in the Dockerfile's `COPY` line too (a test checks).
 - Commits and PRs carry no AI co-author or "generated with" lines.
 - The owner's sites are in `data/`. Test in a site you make yourself, and clean up after.

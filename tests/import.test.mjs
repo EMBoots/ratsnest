@@ -7,7 +7,7 @@ import { checks, indexOf, trace } from '../app/js/net.js';
 import { build, merge, modelFor, plan, portId, shortPort } from '../app/js/import/draft.js';
 import { readConfig } from '../app/js/import/configs.js';
 import { parseXml } from '../app/js/import/files.js';
-import { aiDraft, fitSize, scrub } from '../app/js/import/ai.js';
+import { aiDraft, askText, fitSize, readAnswer, scrub } from '../app/js/import/ai.js';
 import { cableType, guess, mdTables, parseCsv, readDocx, readXlsx, splitEnd, tableDraft } from '../app/js/import/tables.js';
 
 const range = (n, f) => Array.from({ length: n }, (_, i) => f(i + 1)).join('\n');
@@ -282,7 +282,7 @@ test('an answer about a photo becomes a draft, whatever is in it', () => {
   const answer = { summary: '', devices: [dev1('d1', null, 'switch', { rj45_ports: 24, sfp_ports: 4, order_from_top: 2, box: { image: 1, x1: 100, y1: 50, x2: 900, y2: 150 } }), dev1('d2', 'PP-A', 'panel', { rj45_ports: 24, order_from_top: 1 }), dev1('d3', null, 'switch'), dev1('d4', null, 'spaceship')],
     cables: [cab('d1', '3', 'd2', '3'), cab('d1', '4', null, null, { color: 'red' }), cab('d1', null, 'd2', '9'), cab('d1', '1', 'd9', null), cab('d8', '1', 'd1', '2')], vlans: [], not_readable: ['The lower half is blurry'] };
   const d = merge([aiDraft(answer, [{ w: 1000, h: 500 }])]), site = blankSite('T');
-  assert.deepEqual(d.devices.map(x => x.name), ['Switch', 'PP-A', 'Switch 2']);
+  assert.deepEqual(d.devices.map(x => x.name), ['Switch', 'PP-A', 'Switch 2', 'Other rack gear']);      // a kind nobody knows isn't lost
   assert.deepEqual(d.devices[0].pic, { i: 0, x: 0.1, y: 0.1, w: 0.8, h: 0.2 });
   let p = plan(site, d);
   assert.deepEqual(p.cables.map(c => c.status), ['new', 'loose', 'noport', 'loose']);
@@ -344,4 +344,27 @@ test('neighbour tables from Aruba and Arista', () => {
   const eos = readConfig('ar1#show lldp neighbors\nLast table change time   : 0:01:00 ago\n\nPort       Neighbor Device ID               Neighbor Port ID           TTL\nEt1        ar2                              Ethernet3                  120\nEt49/1     spine1                           Ethernet5/1                120\n').draft;
   const p = plan(blankSite('T'), merge([eos]));
   assert.deepEqual(p.cables.map(c => [c.a.id, c.b.d.name, c.b.id]), [['1', 'ar2', '3'], ['sfp1', 'spine1', '1']]);
+});
+
+test('an answer copied out of the Claude app', () => {
+  const a = { summary: 'x', devices: [{ id: 1, name: 'SW1', kind: 'switch', picture: 2, confidence: 0.9 }, { id: 2, name: 'Box', kind: 'toaster', picture: 9 }], cables: [{ from_device: '1', from_port: '3', to_device: '2', to_port: '1', color: 'pink', type: 'string', picture: 1, confidence: 0.9 }, { from_device: 1, from_port: '4', to_device: null, color: 'blue' }], vlans: [], not_readable: [] };
+  const json = JSON.stringify(a, null, 2), pics = [{ w: 10, h: 10 }, { w: 10, h: 10 }];
+  for (const t of [json, '```json\n' + json + '\n```', 'Here is what I see {roughly}:\n\n```json\n' + json + '\n```\nThe {rest} was dark.', 'Sure!\n' + json + '\nDone.']) {
+    const d = aiDraft(readAnswer(t), pics, 3);
+    assert.deepEqual(d.devices.map(x => [x.name, x.kind, x.pic]), [['SW1', 'switch', { i: 4 }], ['Box', 'other', null]]);
+    assert.deepEqual(d.cables.map(c => [c.b.dev !== null, c.color, c.type, c.pic]), [[true, '', '', { i: 3 }], [false, 'blue', '', null]]);
+    const site = blankSite('T');
+    build(site, plan(site, merge([d])));
+    assert.equal(site.cables.length, 1);
+  }
+  assert.throws(() => readAnswer(json.slice(0, -40)), /isn't complete/);
+  assert.throws(() => readAnswer('I can\'t see any gear'), /no list/);
+  assert.throws(() => readAnswer(JSON.stringify(blankSite('T'))), /isn't complete/);
+});
+
+test('the question for the Claude app has the names, and the text without its passwords', () => {
+  const t = askText('BASE', { known: ['SW1', 'NAS'], hint: ' left rack ', texts: [{ name: 'notes.txt', text: 'port 3 is the NAS\nWi-Fi password: hunter4' }] });
+  assert.match(t, /^BASE\n\n[\s\S]*SW1\nNAS[\s\S]*left rack[\s\S]*port 3 is the NAS/);
+  assert.ok(!t.includes('hunter4'));
+  assert.equal(askText('BASE'), 'BASE');
 });
