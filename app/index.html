@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ratsnest</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <script src="/js/theme.js"></script>
+  <link rel="stylesheet" href="/lib/fonts.css">
+  <link rel="stylesheet" href="/css/style.css">
+  <script type="importmap">{ "imports": { "three": "/lib/npm/three@0.160.0/build/three.module.js", "three/addons/": "/lib/npm/three@0.160.0/examples/jsm/" } }</script>
+  <script src="/lib/npm/marked@12.0.2/marked.min.js"></script>
+  <script src="/lib/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+</head>
+<body class="loading" data-mode="3d" data-pane="center">
+  <header id="topbar">
+    <img src="/icon.svg" alt="" width="24" height="24"><span class="brand">Ratsnest</span>
+    <button type="button" class="sitebtn" data-menu="site" title="Sites"><span id="sitename">Opening…</span><i class="caret"></i></button>
+    <nav class="menus"><button type="button" class="menu" data-menu="edit">Edit</button><button type="button" class="menu" data-menu="view">View</button></nav>
+    <button type="button" id="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.500-3.500"/></svg><span>Find a device, IP, cable or page</span><kbd>/</kbd></button>
+    <span id="save" role="status"></span>
+    <button type="button" class="hbtn" id="theme" title="Light or dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600l1.400 1.400M17 17l1.400 1.400M5.600 18.400 7 17M17 7l1.400-1.400"/></svg></button>
+  </header>
+
+  <main id="workspace">
+    <section class="area" id="left" aria-label="Map, pages and checks">
+      <nav class="tabrow" id="lefttabs"></nav>
+      <div id="leftpanel"></div>
+    </section>
+    <div class="split" data-v="lw"></div>
+
+    <section class="area" id="center">
+      <div class="tabbar"><div id="modes" class="grp"></div><div id="tabs"></div></div>
+      <div id="panes">
+        <div id="pane-3d">
+          <div id="vp-bar"></div>
+          <div id="stage">
+            <div id="viewport"></div>
+            <div id="labels"></div>
+            <svg id="leaders" aria-hidden="true"></svg>
+            <div id="stickies"></div>
+            <div id="vp-mode" class="hidden"></div>
+          </div>
+          <div id="hovertip" class="hidden"></div>
+        </div>
+        <div class="split" data-v="dw"></div>
+        <div id="doc"></div>
+      </div>
+    </section>
+
+    <div class="split" data-v="rw"></div>
+    <section class="area" id="right" aria-label="Details">
+      <nav class="tabrow" id="proptabs"><button type="button" data-t="sel">Selected</button><button type="button" data-t="page">This page</button></nav>
+      <div id="props"></div>
+    </section>
+  </main>
+
+  <nav id="mnav"><button type="button" data-show="left">Browse</button><button type="button" data-show="center">3D and pages</button><button type="button" data-show="right">Details</button></nav>
+  <div id="toast" class="hidden" role="status"></div>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

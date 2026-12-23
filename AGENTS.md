@@ -1,0 +1,38 @@
+# Agent guide – Ratsnest
+
+A 3D network map with linked documentation. A sibling of Peeg (https://github.com/EMBoots/fb-garage) in looks and rules. README.md says what it does.
+
+## Run and test
+```powershell
+python server.py                        # http://localhost:8770 (RATSNEST_PORT, RATSNEST_DATA to change)
+npm test                                # tracing, outages, checks (Node's own runner, no packages)
+python tests/test_server.py             # the server, on a spare port with throwaway data
+```
+
+## Ground rules
+- **Stack:** Python stdlib on the server, vanilla ES modules + Three.js 0.160 in the browser. No build step, no packages. Libraries and fonts go
+  through `libs.py`, which fetches each once and serves it under `/lib/`.
+- **Escape** every stored value that goes into HTML with `esc()`. Markdown goes through `mdHtml` (DOMPurify). No inline scripts: the CSP blocks them.
+- **No emojis in the UI.** Line icons are in `I` (`core.js`). Colours only through the CSS variables, so both themes work.
+- **Change hardware through `edit()`** and pages through `editPages()`/`writePage()` in `store.js`, or undo and saving miss it.
+- The owner's sites are in `data/`. Test in a site you make yourself, and clean up after.
+
+## Where things are
+| File | |
+|---|---|
+| `server.py`, `libs.py` | saving with revisions, uploads, static files; library cache |
+| `app/js/catalog.js` | device models and where their ports are |
+| `app/js/net.js` | no DOM: tracing, outage simulation, weak spots, checks |
+| `app/js/viewer.js`, `shapes.js` | Three.js: building the scene, picking, placing, camera |
+| `app/js/scene.js` | toolbar and modes (connect, place, unplug), labels, post-its |
+| `app/js/store.js` | the open site, undo, saving, conflicts |
+| `app/js/editor.js` | the page editor, ported from Peeg's `noteeditor.js` |
+| `app/js/ui/` | panels, tabs, pages, cable list, search |
+
+## Conventions
+- Catalog sizes are mm from the middle of the front; the 3D world is metres, +y up, rack fronts face +z.
+- Port ids: `1`, `sfp1`, `wan1`, `con`, `psu1`, `out1`. The back of a panel or jack port is the same id + `r`.
+- In pages: `[[dev:id|name]]` (also `port:dev:port`, `rack`, `cable`, `pg`), and on their own line `{{ports:id|name}}`, `{{rack:…}}`,
+  `{{cables:…}}`, `{{view:x,y,z,x,y,z|name}}`. The name is a fallback; the live one is shown.
+- Parts talk over the small event bus in `core.js` (`on`, `emit`).
+- Anything the editor can show has to survive `toMd(mdHtml(x))`. If it doesn't, it's lost on save.
