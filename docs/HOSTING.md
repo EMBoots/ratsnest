@@ -11,13 +11,9 @@ connects out from the NAS, so no router ports are opened. frankbrown.it is alrea
 
 It gets its own tunnel because Peeg's runs inside Peeg's stack, on a network where the name `ratsnest` doesn't exist.
 
-## 2. Let the NAS pull the image
+## 2. The image
 Every push to `main` makes GitHub Actions run the tests, build `ghcr.io/emboots/ratsnest:latest` (Intel and ARM) and publish it. See the
-repo's **Actions** tab.
-
-GitHub makes a new image private, even in a public repo. Either:
-- **Use the login you have:** if Portainer has a `ghcr.io` registry with your token from Peeg, it works for this image too. Or
-- **Make it public:** GitHub → your profile → **Packages → ratsnest → Package settings → Change visibility**. The image holds only the app.
+repo's **Actions** tab. The image is public, so Portainer needs no login for it. It holds only the app.
 
 ## 3. Make the data folder
 For example `/volume1/docker/ratsnest/data`. The app runs as user id **1000** and has to be able to write there. Give the folder to uid 1000,
@@ -75,6 +71,6 @@ include the folder in your NAS backup.
 |---|---|
 | Cloudflare error 1033 | The tunnel isn't connected: wrong `TUNNEL_TOKEN`, or `ratsnest-tunnel` isn't running |
 | Cloudflare error 502 | The public hostname should be **HTTP** and `ratsnest:8770`; then the `ratsnest` container's log |
-| `denied` or `unauthorized` when deploying | Step 2: the image is still private |
+| `denied` or `unauthorized` when deploying | The image has become private: GitHub → your profile → **Packages → ratsnest → Package settings** |
 | "The data folder isn't writable" in the log | Step 3 |
 | Page without fonts or a 3D view | The container needs the internet once, to fetch Three.js and the fonts |
