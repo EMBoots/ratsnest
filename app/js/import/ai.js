@@ -40,6 +40,15 @@ export function readAnswer(text) {
   throw new Error('That list isn\'t complete. Copy the whole code block, or ask Claude to write it out again in one piece');
 }
 
+/** a file from Claude Code's /map-rack, or an answer saved as it is -> { answer, pictures: [{ name, data }] }, or null if it's something else */
+export function readImport(text) {
+  if (!/^\s*\{/.test(text)) return null;
+  let j;
+  try { j = JSON.parse(text); } catch { return null; }
+  if (j.ratsnest_import) return { answer: readAnswer(JSON.stringify(j.answer ?? {})), pictures: (Array.isArray(j.pictures) ? j.pictures : []).filter(p => typeof p?.data === 'string').slice(0, 100) };
+  return Array.isArray(j.devices) && Array.isArray(j.cables) && !j.racks && [...j.devices, ...j.cables].some(x => x && 'evidence' in x) ? { answer: readAnswer(text), pictures: [] } : null;
+}
+
 const r4 = (n) => Math.round(n * 1e4) / 1e4;
 const clamp = (n, d) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : d);
 const text = (s, n = 80) => (typeof s === 'string' ? s.trim().slice(0, n) : '');

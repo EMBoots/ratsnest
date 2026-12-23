@@ -47,8 +47,13 @@ the port, cable label, colour, type, VLAN. With a patch panel or jack column the
 addresses, serials, rack and U fills in devices. Ratsnest's own cable list CSV reads back in.
 
 ## Photos, video, PDFs and other documents
-These are read by Claude, in one of two ways: in [your own Claude app](#with-your-claude-app), or by Ratsnest with [your API key](#your-api-key). Both
-end in the same list to look over.
+These are read by Claude, in one of three ways. All of them end in the same list to look over.
+
+| | Uses | |
+|---|---|---|
+| [Claude Code](#with-claude-code) | your Claude account, personal or work | Reads most closely: it zooms in on ports and labels and asks you about what it can't see |
+| [Your Claude app](#with-your-claude-app) | your claude.ai account | Copying and pasting by hand, nothing to install |
+| [Your API key](#your-api-key) | an Anthropic Console account | By itself, inside Ratsnest |
 
 For good results:
 - One photo straight on for the whole rack, then close-ups of each switch and panel, near enough to read the port numbers.
@@ -57,6 +62,31 @@ For good results:
   say where it goes.
 
 Port numbers read from photos are sometimes off by one or two. Hover over a row to see the photo it came from.
+
+### With Claude Code
+Put the photos, videos and PDFs of one place in a folder. Start Claude Code in the Ratsnest folder and type:
+
+```
+/map-rack C:\Users\me\Pictures\comms closet
+```
+
+It goes through the pictures, looks closer where it has to, asks a few questions and leaves `ratsnest-import.json` in that folder. Drop that file in the
+Import window, along with any configs. The `map-rack` folder it made next to it can be deleted.
+
+- **Needs** Python 3. Zooming in works on Windows as it is; elsewhere it takes Pillow (`pip install pillow`) or ffmpeg.
+- **Videos** need ffmpeg. Without it, add the video in the Import window, press **Use my Claude app**, then **Save the pictures**, and put those in the folder.
+- **Configs and spreadsheets** it leaves alone, because they can hold passwords. Ratsnest reads them by itself.
+- **What's sent:** the pictures and documents go to Anthropic under the account Claude Code is signed in with, by that account's terms.
+
+To have the command in every folder, or on a computer without Ratsnest, copy it to your own skills:
+
+```powershell
+Copy-Item -Recurse -Force .claude\skills\map-rack (New-Item -ItemType Directory -Force "$HOME\.claude\skills")
+```
+
+**At work** it's the same command: sign Claude Code in with your work account, and that's the account it uses. Ratsnest itself never sees the sign-in. Check
+first that your employer is fine with pictures of the network going to Claude. If `/map-rack` doesn't show up there, an admin may have limited which
+skills can be used; they can also hand it out to everybody.
 
 ### With your Claude app
 Works with a personal claude.ai account, free or paid, and counts towards its limits. Add the files in the Import window, press **Use my Claude app**, and:
@@ -86,4 +116,6 @@ With a key it goes by itself. Everybody uses their own, and pays for their own r
   names of your devices. Passwords are taken out of text, but not out of PDFs or photos.
 - **What's kept:** Ratsnest doesn't store the pictures. Anthropic keeps requests to this model for 30 days. Your key stays on the server until you
   take it out; nobody sees it in Ratsnest, but whoever runs the server could get at it.
+- **At work:** an Enterprise plan of claude.ai doesn't include API credits, so a key comes from your company's Claude Console organization. If that has
+  zero data retention, the server needs [another model](HOSTING.md#reading-photos-video-and-documents).
 - **Model:** Claude Opus 5.6. If its safety filter declines a picture, Anthropic's API tries a fallback model by itself.

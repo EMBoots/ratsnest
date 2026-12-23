@@ -132,7 +132,7 @@ How the fields work:
 - name: what its label or the document calls it, or null. When it is clearly one of the names already on the map, write that name exactly.
 - kind: isp is a modem, ONT or carrier hand-off; jack is a wall socket; panel is a patch panel; pdu is a power strip; other is rack gear that fits nothing else.
 - rj45_ports and sfp_ports: how many ports the front has in total, used or not. Null if you can't tell.
-- u is the lowest rack unit the device takes up, only when it is printed or written. order_from_top counts devices from the top of their rack, starting at 1.
+- u is the lowest rack unit the device takes up, only when it is printed or written; two small devices side by side share one. order_from_top counts devices from the top of their rack, starting at 1.
 - from_port and to_port: the port as it is printed or written ("24", "Gi1/0/24", "WAN 1", "SFP 2"). The back of a patch panel's port 12 is "12 rear".
 - A run through a patch panel is two cables: one from the switch to the panel's front port, and one from that port's rear to what is behind it.
 - to_device is null when the other end is unknown. Such a cable is still worth listing when you know the port it starts from.
@@ -210,19 +210,31 @@ def _question(req):
 PROMPTS = {"space": SPACE.replace("{where}", BOXES), "paper": PAPER.replace("{where}", "box")}
 
 
-def question(kind):
-    """For the Claude app, which doesn't hold an answer to a schema and may shrink a picture first: so the schema is spelled out, and a device
-    or cable names its picture instead of a place in it. app/js/import/ai.js adds what's on the map and reads the answer."""
-    if kind not in PROMPTS:
-        raise Refused("There's no such question")
+def by_hand():
+    """the schema when Claude is asked in its own app or in Claude Code: a device or cable names its picture instead of a place in it"""
     schema = json.loads(json.dumps(SCHEMA))
     for part in ("devices", "cables"):
         item = schema["properties"][part]["items"]
         item["properties"] = {("picture" if k == "box" else k): (INT if k == "box" else v) for k, v in item["properties"].items()}
         item["required"] = list(item["properties"])
+    return json.dumps(schema, separators=(",", ":"))
+
+
+def question(kind):
+    """For the Claude app, which doesn't hold an answer to a schema and may shrink a picture first, so the schema is spelled out.
+    app/js/import/ai.js adds what's on the map and reads the answer."""
+    if kind not in PROMPTS:
+        raise Refused("There's no such question")
     text = SPACE.replace("{where}", WHICH) if kind == "space" else PAPER.replace("{where}", "picture")
     return (text + "\n\nAnswer with one JSON object in a single ```json code block, in the chat itself and not as an artifact or a file. Write out every device "
-            "and cable; don't shorten it. It has to fit this JSON Schema:\n" + json.dumps(schema, separators=(",", ":")))
+            "and cable; don't shorten it. It has to fit this JSON Schema:\n" + by_hand())
+
+
+def rules():
+    """the same for Claude Code's /map-rack, kept in .claude/skills/map-rack/rules.md. After a change here: python reader.py"""
+    space, paper = SPACE.replace("{where}", WHICH.replace("counting them in the order they are attached", "as kit.py numbers them")), PAPER.replace("{where}", "picture")
+    return (f"<!-- Made by `python reader.py`. Change it there. -->\n# What to report\n\n{COMMON}\n\n## Photos and stills\n{space[len(COMMON):].strip()}\n\n"
+            f"## Documents\n{paper[len(COMMON):].strip()}\n\n## The form\nanswer.json holds one JSON object that fits this JSON Schema:\n\n```json\n{by_hand()}\n```\n")
 
 
 # ------------------------------------------------------------------ asking
@@ -396,3 +408,8 @@ def stop(user, jid):
     job = _jobs.get(jid)
     if job and job["user"] == user:
         job["cancelled"] = True
+
+
+if __name__ == "__main__":
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".claude", "skills", "map-rack", "rules.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(rules())

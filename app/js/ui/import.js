@@ -9,9 +9,11 @@ import { KEY_HELP, aiKey } from './account.js';
 import { readConfig } from '../import/configs.js';
 import { build, merge, plan } from '../import/draft.js';
 import { ROLES, guess, mdTables, parseCsv, readDocx, readXlsx, tableDraft } from '../import/tables.js';
-import { aiDraft, askText, readAnswer, scrub } from '../import/ai.js';
+import { aiDraft, askText, readAnswer, readImport, scrub } from '../import/ai.js';
 import { packed, pdfData, readPicture, readVideo } from '../import/media.js';
 
+const CODE_HELP = 'https://github.com/EMBoots/ratsnest/blob/main/docs/IMPORT.md#with-claude-code';
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 const MOST_PICTURES = 16, BIG = 200 << 20;
 let st = null, box = null, n = 0, ask = null;      // ask: the questions for the Claude app
 const fresh = () => ({ step: 'files', items: [], answers: [], pics: [], choice: { match: {}, name: {}, kind: {}, ports: {}, on: {}, to: {} }, rack: 'new', sheets: false, hint: '', edit: new Set(), pic: null, job: null, cost: 0, app: false });
@@ -56,6 +58,7 @@ async function take(files) {
     draw();
     try { Object.assign(it, { say: '' }, await sort(f, it)); } catch (e) { Object.assign(it, { type: 'bad', say: `Can't use this: ${e.message}` }); }
     if (st !== mine) return;
+    if (it.answer) got(st, it.answer, [it], it.pics);
     if (box) draw();
   }
 }
@@ -81,10 +84,19 @@ async function sort(f, it) {
   let text = await f.text();
   if (is(0xff, 0xfe)) text = new TextDecoder('utf-16le').decode(await f.arrayBuffer());
   if (/\x00/.test(text.slice(0, 4000))) throw new Error('it isn\'t text, a picture or a document');
-  return words(text, name);
+  const got = words(text, name);
+  // a picture that won't open is left blank, so the others keep their numbers
+  for (const p of got.pictures || []) {
+    const name = String(p.name || 'Picture').slice(0, 120);
+    try { got.pics.push(await readPicture(new File([Uint8Array.from(atob(p.data), c => c.charCodeAt(0))], name))); } catch { got.pics.push({ name, w: 4, h: 3, url: BLANK }); }
+  }
+  delete got.pictures;
+  return got;
 }
 function words(text, name) {
   if (!text.trim()) throw new Error('it\'s empty');
+  const a = readImport(text);
+  if (a) return { type: 'answer', say: `Read by Claude: ${plural(a.answer.devices.length, 'device')}, ${plural(a.answer.cables.length, 'cable')}`, ...a, pics: [] };
   if (/^\s*\{/.test(text)) { try { const j = JSON.parse(text); if (Array.isArray(j.devices) && Array.isArray(j.cables) && Array.isArray(j.racks)) return { type: 'bad', say: 'That\'s a whole Ratsnest site. Bring it in from the site menu at the top left' }; } catch { /* not JSON */ } }
   const c = readConfig(text, name);
   if (c) return { type: 'config', ...c };
@@ -133,9 +145,9 @@ function drawFiles(b, foot) {
   foot.innerHTML = `${st.items.length ? btn('again', 'Start over') : ''}<span class="spacer"></span>${btn('review', 'Look it over', '', ready && !unread.length ? 'primary' : '', ready && !st.job ? '' : 'disabled')}`;
 }
 function item(i) {
-  const icon = { pics: i.video ? 'camera' : 'image', config: 'port', table: 'table', paper: 'page', bad: 'warn' }[i.type] || 'page';
+  const icon = { pics: i.video ? 'camera' : 'image', config: 'port', table: 'table', paper: 'page', answer: 'check', bad: 'warn' }[i.type] || 'page';
   const c = i.draft, near = c?.cables.length, say = i.say && i.type !== 'config' ? i.say : i.type === 'config' ? `${i.platform} config: ${plural(c.devices.length, 'device')}, ${near ? plural(near, 'cable') : `${plural(c.hints.length, 'port description')}, no neighbours listed`}` : i.type === 'table' ? i.tables.map(t => `${t.name || 'Table'}: ${plural(t.rows.length - t.g.head - 1, 'row')}`).slice(0, 3).join('; ') : i.type === 'pics' ? (i.video ? plural(i.pics.length, 'still') + ' picked from the video' : 'Photo') : i.pdf ? 'PDF' : 'Text without a table or a config I know';
-  return `<div class="imp-item ${i.type}" data-item="${i.id}">${i.pics ? `<span class="thumbs">${i.pics.slice(0, 6).map(p => `<img src="${esc(p.url)}" alt="">`).join('')}</span>` : ic(icon)}<div><b>${esc(i.name)}</b><small>${esc(say)}${i.read ? ', read' : ''}</small></div><button type="button" class="hbtn" data-i="remove" data-id="${i.id}" title="Take it out">${I.x}</button>
+  return `<div class="imp-item ${i.type}" data-item="${i.id}">${i.pics ? `<span class="thumbs">${i.pics.slice(0, 6).map(p => `<img src="${esc(p.url)}" alt="">`).join('')}</span>` : ic(icon)}<div><b>${esc(i.name)}</b><small>${esc(say)}${i.read && !i.answer ? ', read' : ''}</small></div><button type="button" class="hbtn" data-i="remove" data-id="${i.id}" title="Take it out">${I.x}</button>
     ${i.type === 'table' ? i.tables.map((t, k) => table(i, t, k)).join('') : ''}</div>`;
 }
 function table(i, t, k) {
@@ -154,7 +166,7 @@ function reading(ai, unread, pics) {
 /** the three steps with somebody's own Claude app */
 function byHand() {
   const { list, pics, pdf } = batch(), later = toRead().length > list.length, video = list.some(i => i.video), texts = list.some(i => i.text);
-  return `<div class="imp-ai">${ic('search')}<div><b>Ask your own Claude app</b><p>It uses your Claude account and counts towards its limits. What you attach there goes to Anthropic, along with your device names.${pdf ? ' Passwords in a PDF go along too, so check that there are none.' : ''}${later ? ' The rest comes after this, in a chat of its own.' : ''}</p>
+  return `<div class="imp-ai">${ic('search')}<div><b>Ask your own Claude app</b><p>It uses your Claude account and counts towards its limits. What you attach there goes to Anthropic, along with your device names. In Claude Code, <a href="${CODE_HELP}" target="_blank" rel="noopener">/map-rack</a> does it all in one go.${pdf ? ' Passwords in a PDF go along too, so check that there are none.' : ''}${later ? ' The rest comes after this, in a chat of its own.' : ''}</p>
     <input class="field" data-k="hint" data-hint maxlength="1000" value="${esc(st.hint)}" placeholder="Anything worth knowing? “Left rack is the ISP's”">
     <ol class="imp-app"><li><span>Copy the question${texts ? ', which has your text in it without its passwords,' : ''} and paste it into a new chat.</span><div class="imp-go">${btn('ask', 'Copy the question', '', 'primary')}<a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a></div></li>
     ${pics.length ? `<li><span>Attach ${video ? `${plural(pics.length, 'picture')}${pics.length > 1 ? ', in this order' : ''}. Claude doesn't take videos, so save them here first: they ${list.length > 1 ? 'include' : 'are'} the sharpest stills from yours` : pics.length > 1 ? `your ${pics.length} photos, in this order` : 'your photo'}. Then send it.</span><div class="imp-go">${btn('save', video ? 'Save the pictures' : 'Save smaller copies')}</div></li>` : pdf ? `<li><span>Attach ${esc(pdf.name)}. Then send it.</span></li>` : '<li><span>Send it.</span></li>'}
@@ -308,7 +320,7 @@ function click(e) {
     case 'photo': return choose('image/*', true);
     case 'video': return choose('video/*', true, false);
     case 'text': st.typing = !st.typing; draw(); return $('textarea', box)?.focus();
-    case 'typed': { const t = $('textarea', box).value; if (!t.trim()) return; st.typing = false; const o = { id: 'i' + n++, name: 'Pasted text' }; try { Object.assign(o, words(t, '')); } catch (x) { Object.assign(o, { type: 'bad', say: x.message }); } st.items.push(o); return draw(); }
+    case 'typed': { const t = $('textarea', box).value; if (!t.trim()) return; st.typing = false; const o = { id: 'i' + n++, name: 'Pasted text' }; try { Object.assign(o, words(t, '')); } catch (x) { Object.assign(o, { type: 'bad', say: x.message }); } st.items.push(o); if (o.answer) got(st, o.answer, [o], []); return draw(); }
     case 'remove': { const i = st.items.find(x => x.id === it); if (i.read) return toast('Its answer is in the list already. Start over to leave it out'); i.pics?.forEach(p => URL.revokeObjectURL(p.url)); st.items = st.items.filter(x => x !== i); return draw(); }
     case 'again': { const site = st.site; drop(); st = { ...fresh(), site }; return draw(); }
     case 'read': return read();

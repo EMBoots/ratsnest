@@ -7,6 +7,8 @@ A 3D network map with linked documentation. A sibling of Peeg (https://github.co
 python server.py                        # http://localhost:8770 (RATSNEST_PORT, RATSNEST_DATA to change)
 npm test                                # tracing, outages, checks, importing (Node's own runner, no packages)
 python tests/test_server.py             # the server, on a spare port with throwaway data
+python tests/test_map_rack.py           # the /map-rack helper (the video test needs ffmpeg)
+python reader.py                        # after changing the prompts or the answer schema: writes rules.md for /map-rack again
 $env:RATSNEST_AUTH=1; $env:RATSNEST_PORT=8771; $env:RATSNEST_DATA="$env:TEMP\rn"; python server.py   # try hosted mode here
 ```
 
@@ -21,7 +23,8 @@ $env:RATSNEST_AUTH=1; $env:RATSNEST_PORT=8771; $env:RATSNEST_DATA="$env:TEMP\rn"
 - **Import** ends in a draft (`app/js/import/draft.js` says what's in it) that a person looks over; no source writes to the site by itself. Configs and
   tables stay in the browser. Only `reader.py` talks to the Claude API, only after somebody presses Read, with that person's own
   key. There's no key for the whole server, and keys never go back to a browser.
-  The other way is by hand through somebody's Claude app (`askText`, `readAnswer`). Never use a claude.ai login or its tokens: Anthropic doesn't allow it.
+  The other ways are by hand through somebody's Claude app (`askText`, `readAnswer`), and the `/map-rack` command in Claude Code, whose file
+  `readImport` takes in. Never use a claude.ai login or its tokens: Anthropic doesn't allow it.
 - A new `.py` module goes in the Dockerfile's `COPY` line too (a test checks).
 - Commits and PRs carry no AI co-author or "generated with" lines.
 - The owner's sites are in `data/`. Test in a site you make yourself, and clean up after.
@@ -32,6 +35,7 @@ $env:RATSNEST_AUTH=1; $env:RATSNEST_PORT=8771; $env:RATSNEST_DATA="$env:TEMP\rn"
 | `server.py`, `libs.py` | saving with revisions, uploads, static files; library cache |
 | `accounts.py` | people, roles, invite links, sign-ins, slowing down guesses |
 | `reader.py` | reading photos and documents with Claude: prompts, answer schema, background jobs, daily limit |
+| `.claude/skills/map-rack/` | the `/map-rack` command: `SKILL.md` the steps, `kit.py` upright copies, zooming, stills, checking and packing; `rules.md` is generated |
 | `Dockerfile`, `docker-compose.yml`, `.github/` | the image, the Portainer stack, the build (`docs/HOSTING.md`) |
 | `app/js/login.js`, `app/js/ui/account.js` | the sign-in page; the account menu and People |
 | `app/js/catalog.js` | device models and where their ports are |

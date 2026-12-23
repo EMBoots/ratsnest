@@ -59,8 +59,8 @@ Passwords and sign-ins are stored as hashes. A sign-in lasts 30 days from the la
 left, the log shows a new setup code. The sites aren't touched.
 
 ## Reading photos, video and documents
-Import reads configs and tables by itself. Photos, video, PDFs and loose documents are read by Claude: either in somebody's
-[own Claude app](IMPORT.md#with-your-claude-app), which needs nothing here, or by Ratsnest with **their own** Anthropic API key, on
+Import reads configs and tables by itself. Photos, video, PDFs and loose documents are read by Claude: with [Claude Code](IMPORT.md#with-claude-code) or
+in somebody's [own Claude app](IMPORT.md#with-your-claude-app), which need nothing here, or by Ratsnest with **their own** Anthropic API key, on
 their own bill. There's nothing to set in the stack: each person puts their key in under their name (top right) → **Anthropic API key…**. [IMPORT.md](IMPORT.md#your-api-key) says how to get one, what it costs and what is sent.
 
 - **Where the keys are:** in `accounts.json` in the data folder, readable, because the server has to send them to Anthropic. Only the server's user
@@ -68,6 +68,7 @@ their own bill. There's nothing to set in the stack: each person puts their key 
 - **When a key goes away:** when the person takes it out, when their account is removed, and when an admin sets their password (or that admin could sign
   in as them and read at their expense).
 - **Settings:** `RATSNEST_AI_DAILY` is the most readings a day for each person (40). `RATSNEST_AI_MODEL` picks another model than `claude-opus-5-6`.
+  Opus 5.6 needs Anthropic's 30-day retention; for keys from an organization with zero data retention set it to `claude-opus-5-5`.
 - An `ANTHROPIC_API_KEY` in the stack isn't used. Take it out if you put one there.
 
 ## Updating

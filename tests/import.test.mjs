@@ -7,7 +7,7 @@ import { checks, indexOf, trace } from '../app/js/net.js';
 import { build, merge, modelFor, plan, portId, shortPort } from '../app/js/import/draft.js';
 import { readConfig } from '../app/js/import/configs.js';
 import { parseXml } from '../app/js/import/files.js';
-import { aiDraft, askText, fitSize, readAnswer, scrub } from '../app/js/import/ai.js';
+import { aiDraft, askText, fitSize, readAnswer, readImport, scrub } from '../app/js/import/ai.js';
 import { cableType, guess, mdTables, parseCsv, readDocx, readXlsx, splitEnd, tableDraft } from '../app/js/import/tables.js';
 
 const range = (n, f) => Array.from({ length: n }, (_, i) => f(i + 1)).join('\n');
@@ -367,4 +367,31 @@ test('the question for the Claude app has the names, and the text without its pa
   assert.match(t, /^BASE\n\n[\s\S]*SW1\nNAS[\s\S]*left rack[\s\S]*port 3 is the NAS/);
   assert.ok(!t.includes('hunter4'));
   assert.equal(askText('BASE'), 'BASE');
+});
+
+test('the file from /map-rack is known from other JSON', () => {
+  const answer = { devices: [{ id: 'd1', name: 'SW1', kind: 'switch', picture: 2, evidence: 'label' }], cables: [] };
+  const got = readImport(JSON.stringify({ ratsnest_import: 1, answer, pictures: [{ name: 'a', data: 'x' }, { name: 'b', data: 'y' }, { name: 'c' }] }));
+  assert.deepEqual([got.pictures.map(p => p.name), got.answer.devices[0].box.image], [['a', 'b'], 2]);
+  assert.equal(readImport(JSON.stringify(answer)).pictures.length, 0);
+  for (const other of ['', 'hostname x', '{oops', '{"data":[{"mac":"x"}]}', JSON.stringify(blankSite('T')), '{"devices":[{"name":"a"}],"cables":[]}']) assert.equal(readImport(other), null);
+  assert.throws(() => readImport('{"ratsnest_import":1}'), /isn't complete/);
+});
+
+test('WAN ports that only a cable tells of, and two small boxes in one rack unit', () => {
+  const d = (id, name, kind, rj45_ports, more = {}) => ({ id, name, kind, rj45_ports, sfp_ports: 0, confidence: 0.9, ...more }), c = (from_device, from_port, to_device, to_port) => ({ from_device, from_port, to_device, to_port, confidence: 0.9 });
+  for (const [rj, sfp, model] of [[8, 2, 'fw'], [10, 2, 'fw'], [null, null, 'fw'], [4, 0, undefined]]) {
+    const a = { devices: [d('f', 'FW', 'firewall', rj, { sfp_ports: sfp, u: 17 }), d('i', 'ISP', 'isp', 2, { u: 15 }), d('l', 'LTE', 'router', 1, { u: 15 })], cables: [c('f', 'WAN 1', 'i', '1'), c('f', 'WAN2', 'l', '1')] };
+    const site = blankSite('T'), p = plan(site, merge([aiDraft(a)]));
+    assert.deepEqual(p.cables.map(x => [x.status, x.a.id]), [['new', 'wan1'], ['new', 'wan2']], `${rj} ports`);
+    assert.equal(p.devices[0].model.id, model);
+    build(site, p);
+    assert.deepEqual(site.devices.map(x => [x.name, x.u, x.slot]).sort(), [['FW', 17, undefined], ['ISP', 15, 0], ['LTE', 15, 1]]);
+    assert.deepEqual(plan(site, merge([aiDraft(a)])).cables.map(x => x.status), ['same', 'same']);
+  }
+  // one WAN port without a number, on something whose ports nobody counted
+  const p = plan(blankSite('T'), merge([csv('From,From port,To,To port\nRouter,WAN,Modem,1').draft]));
+  assert.deepEqual([p.cables[0].status, p.cables[0].a.id], ['new', 'wan1']);
+  // two big switches in the same unit are a mistake, not half as wide
+  assert.ok(plan(blankSite('T'), merge([aiDraft({ devices: [d('a', 'A', 'switch', 24, { u: 3 }), d('b', 'B', 'switch', 24, { u: 3 })], cables: [] })])).devices.every(x => !x.model.half));
 });

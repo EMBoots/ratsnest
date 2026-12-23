@@ -24,6 +24,8 @@ jobs:
           node-version: "22"
       - run: python tests/test_server.py
       - run: npm test
+      - run: sudo apt-get update -qq && sudo apt-get install -qq -y ffmpeg && pip install -q pillow
+      - run: python tests/test_map_rack.py
 
   build:
     needs: test

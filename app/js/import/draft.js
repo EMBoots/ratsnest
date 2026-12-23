@@ -71,6 +71,7 @@ export function portId(m, name, map = null) {
   const label = portsOf(m).find(p => p.id.toLowerCase() === s || norm(p.label) === norm(said));
   if (label) return label.id;
   const nums = portNums(s);
+  if (s === 'wan' && has('wan1')) return 'wan1';
   if (!nums) return all.length === 1 ? all[0].id : null;
   const zero = /^(ge|xe|et|mge)-\d+\/\d+\/\d+/.test(s), n = nums.at(-1) + (zero ? 1 : 0), rj = all.filter(p => /^\d+$/.test(p.id)).length;
   if (rear) return has(n + 'r');
@@ -83,6 +84,7 @@ export function portId(m, name, map = null) {
 // ------------------------------------------------------------ picking or making a model
 export const POE = /poe|\d+(f|l|u|m)?ps?\b|\d+ux?\b(?=-|$)|\d+pd\b|\d[fl]?p-|720xp/i;
 const inFront = (m) => portsOf(m).every(p => Math.abs(p.x) < (m.half ? 206 : 440) / 2 - 3 && Math.abs(p.y) < m.u * 44.45 / 2 - 5);
+const SIZES = [2, 4, 5, 8, 16, 24, 48];
 const LOOSE = { ap: 'ap', camera: 'cam', phone: 'phone', pc: 'pc', printer: 'printer', iot: 'iot' };
 const DEFAULT = { router: 'router', isp: 'modem', nas: 'nas2', nvr: 'nvr', ups: 'ups2', pdu: 'pdu8' };
 const byId = (id) => BUILTIN.find(m => m.id === id);
@@ -91,30 +93,33 @@ function sizeIn(name, high) {
   const n = +(name.match(/(?:^|[-_ ]|[A-Z])(8|10|12|16|24|48)(?=[A-Z-]|$)(?!-?U\b)/i)?.[1] || 0), rj = n === 10 ? 8 : n;
   return rj && high - rj <= 8 ? [rj, Math.max(4, high - rj)] : !rj && high > 24 ? splitPorts(high) : null;
 }
-/** a model for a new device: a built-in one if it's the same shape, else one with exactly its ports. high = highest port number the cables use */
-export function modelFor(d, high = 0) {
+/** a model for a new device: a built-in one if it's the same shape, else one with exactly its ports. high = highest port number the cables use, wan = how many WAN ports they do */
+export function modelFor(d, high = 0, wan = 0) {
   const kind = d.kind || 'other', p = d.ports || {}, name = (d.model || '').trim();
   if (LOOSE[kind]) return byId(LOOSE[kind]);
   if (kind === 'jack') return byId((p.rj || high) > 1 ? 'jack2' : 'jack1');
-  const named = p.named || [], rough = !named.length && (p.rough || !p.rj && !p.sfp), size = kind === 'switch' && rough && (sizeIn(name, high) || (p.rough && high > (p.rj || 0) + (p.sfp || 0) ? splitPorts(Math.max(high, 8)) : null)), rj = size ? size[0] : p.rj || 0, sfp = size ? size[1] : p.sfp || 0, known = rj + sfp + named.length > 0;
+  const named = p.named || [], rough = !named.length && (p.rough || !p.rj && !p.sfp), size = kind === 'switch' && rough && (sizeIn(name, high) || (p.rough && high > (p.rj || 0) + (p.sfp || 0) ? splitPorts(Math.max(high, 8)) : null)), wans = rough && ['router', 'firewall', 'isp'].includes(kind) ? wan : 0, all = size ? size[0] : p.rj || 0, rj = wans && !SIZES.includes(all) && SIZES.includes(all - wans) ? all - wans : all, sfp = size ? size[1] : p.sfp || 0, known = rj + sfp + named.length > 0;
+  const has = (id) => wans <= (byId(id).named?.length || 0);
   if (kind === 'panel' && rj <= 48 && sfp <= 12) return byId(sfp && !rj ? 'fp12' : Math.max(rj, high) > 24 ? 'pp48' : 'pp24');
   if (kind === 'server' && !known) return byId((d.height || 1) > 1 ? 'srv2' : 'srv1');
-  if (DEFAULT[kind] && !known && high <= data(byId(DEFAULT[kind])).length) return byId(DEFAULT[kind]);
-  if (kind === 'firewall' && !known && high <= 8) return byId('fw');
+  if (DEFAULT[kind] && !known && high <= data(byId(DEFAULT[kind])).length && has(DEFAULT[kind])) return byId(DEFAULT[kind]);
+  if (kind === 'firewall' && !known && high <= 8 && has('fw')) return byId('fw');
   const poe = p.poe ?? (POE.test(name) ? rj : 0);
-  const like = BUILTIN.filter(m => m.kind === kind && m.u === 1 && !named.length && !m.named && (known ? m.rj === rj && (m.sfp || 0) === sfp : (m.rj || 0) >= Math.max(high, 24) && m.rj <= 48) && (!known || !!m.poe === !!poe))[0];
+  const like = BUILTIN.filter(m => m.kind === kind && m.u === 1 && !named.length && (m.named?.length || 0) === wans && (known ? m.rj === rj && (m.sfp || 0) === sfp : (m.rj || 0) >= Math.max(high, 24) && m.rj <= 48) && (!known || !!m.poe === !!poe))[0];
   if (like && !name) return like;
   const n = known ? rj : like ? like.rj : Math.max(high, ['switch', 'panel'].includes(kind) ? 24 : 2), sf = known ? sfp : like?.sfp || 0;
   const rows = n > 1 ? Math.max(n > 12 ? 2 : 1, Math.ceil(n / 26)) : 1, sfpRows = sf > 2 ? Math.max(2, Math.ceil(sf / 26)) : 1;
   const m = { ...(like || { kind, depth: kind === 'switch' ? 300 : 260, color: kind === 'firewall' ? '#3a3f49' : '#2a2c31', psu: 1 }), name: name || (n + sf ? `${n || sf}-port ${kind === 'other' ? 'device' : kind}` : 'Rack device'), rj: n, rows, poe: Math.min(poe, n), speed: p.speed || '1G', sfp: sf, sfpRows, sfpSpeed: '10G' };
-  if (named.length) m.named = named;
+  if (named.length || wans) m.named = named.length ? named : Array.from({ length: wans }, (_, i) => `wan${i + 1}:WAN${wans > 1 ? ` ${i + 1}` : ''}`);
   if (kind === 'panel') Object.assign(m, { pass: true, psu: 0, num: 'row' });
   m.u = Math.max(1, Math.min(12, d.height || 1), Math.ceil((Math.max(rows, sfpRows) * 14.5 + 12) / 44.45));
   while (!inFront({ ...m }) && m.u < 13)      /* a copy: port positions are remembered per model object */ { m.rows++; if (m.sfp > 2) m.sfpRows++; if (m.rows * 14.5 + 12 > m.u * 44.45) m.u++; }
   delete m.id;
   return m;
 }
-const sameModel = (a, b) => ['name', 'kind', 'u', 'rj', 'sfp', 'poe'].every(k => (a[k] || 0) === (b[k] || 0)) && String(a.named || '') === String(b.named || '');
+/** a small box as half a rack unit's width, or null if its ports don't fit on that */
+const halved = (m) => { if (m.half) return m; const { id, ...x } = m, o = { ...x, half: true }; return m.u === 1 && data(m).length <= 10 && inFront({ ...o }) ? o : null; };
+const sameModel = (a, b) => ['half', 'name', 'kind', 'u', 'rj', 'sfp', 'poe'].every(k => (a[k] || 0) === (b[k] || 0)) && String(a.named || '') === String(b.named || '');
 
 // ------------------------------------------------------------ several sources into one draft
 const FIELDS = ['kind', 'model', 'ip', 'mac', 'serial', 'rack', 'u', 'order', 'height', 'room', 'member', 'pic'];
@@ -219,6 +224,8 @@ export function plan(site, draft, choice = {}) {
   // how high the port numbers go, for devices whose own ports nobody listed
   const high = new Map();
   for (const c of cables) for (const e of [c.a, c.b]) { const n = +(shortPort(e.port).match(/(\d+)(?:r|rear|back)?$/)?.[1] || 0); if (n > (high.get(e.dev) || 0) && n <= 96) high.set(e.dev, n); }
+  const wan = new Map();
+  for (const c of cables) for (const e of [c.a, c.b]) { const m = shortPort(e.port).match(/^wan(\d?)$/); if (m) wan.set(e.dev, Math.max(wan.get(e.dev) || 0, Math.min(4, +m[1] || 1))); }
   for (const d of known) {
     const want = choice.match?.[d.key], o = want === 'new' ? null : want ? ix.dev.get(want) : find(d), taken = o && used.has(o.id);
     const name = choice.name?.[d.key] ?? d.name, row = { ...d, name };
@@ -227,10 +234,15 @@ export function plan(site, draft, choice = {}) {
       const fill = Object.fromEntries(['ip', 'mac', 'serial'].filter(k => d[k] && !o[k]).map(k => [k, d[k]]));
       const differs = [d.ip && o.ip && d.ip !== o.ip && `the map says ${o.ip}, this says ${d.ip}`].filter(Boolean).join('; ');
       Object.assign(row, { id: o.id, site: o, model: ix.model.get(o.id), says: d.model, fill, differs, status: Object.keys(fill).length ? 'adds' : 'same', on: true });
-    } else Object.assign(row, { id: null, model: modelFor(d, high.get(d.key)), says: d.model, status: 'new', on: d.sure >= SURE });
+    } else Object.assign(row, { id: null, model: modelFor(d, high.get(d.key), wan.get(d.key)), says: d.model, status: 'new', on: d.sure >= SURE });
     row.on = choice.on?.[d.key] ?? row.on;
     devices.push(row);
   }
+
+  // two small boxes said to be in the same rack unit sit side by side
+  const units = new Map();
+  for (const d of devices) if (!d.id && d.u && isRacked(d.model)) { const k = `${norm(d.rack || '')}:${d.u}`; units.set(k, [...(units.get(k) || []), d]); }
+  for (const pair of units.values()) if (pair.length === 2 && pair.every(d => halved(d.model))) for (const d of pair) d.model = halved(d.model);
 
   // cables: work out both ports, then see what's in them already
   const dev = new Map(devices.map(d => [d.key, d])), busy = new Map(), rows = [];
