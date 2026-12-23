@@ -6,7 +6,7 @@ connects out from the NAS, so no router ports are opened. frankbrown.it is alrea
 ## 1. Make the tunnel
 1. Cloudflare dashboard → **Zero Trust** → **Networks → Tunnels → Create a tunnel** → **Cloudflared**, name it `ratsnest`.
 2. Choose **Docker** and copy the long token after `--token`. That's the `TUNNEL_TOKEN`. Don't run the command; the stack does.
-3. **Public hostname**: subdomain `networking`, domain `frankbrown.it`, service **HTTP**, URL `ratsnest:8770`.
+3. **Public hostname**: subdomain `networking`, domain `frankbrown.it`, service type **HTTP** (not HTTPS), URL `ratsnest:8770`.
 4. Save. Cloudflare makes the DNS record itself.
 
 It gets its own tunnel because Peeg's runs inside Peeg's stack, on a network where the name `ratsnest` doesn't exist.
@@ -70,7 +70,8 @@ include the folder in your NAS backup.
 | You see | Look at |
 |---|---|
 | Cloudflare error 1033 | The tunnel isn't connected: wrong `TUNNEL_TOKEN`, or `ratsnest-tunnel` isn't running |
-| Cloudflare error 502 | The public hostname should be **HTTP** and `ratsnest:8770`; then the `ratsnest` container's log |
+| Cloudflare error 502, and the `ratsnest` log says something "tried https on this port" | The public hostname's service type is **HTTPS**. Set it to **HTTP**; visitors still get https from Cloudflare |
+| Cloudflare error 502, nothing in the `ratsnest` log | The address is wrong: `ratsnest:8770` from its own tunnel, `<NAS-IP>:8770` from another stack's (such as Peeg's). `ratsnest-tunnel`'s log says what it tried |
 | `denied` or `unauthorized` when deploying | The image has become private: GitHub → your profile → **Packages → ratsnest → Package settings** |
 | "The data folder isn't writable" in the log | Step 3 |
 | Page without fonts or a 3D view | The container needs the internet once, to fetch Three.js and the fonts |

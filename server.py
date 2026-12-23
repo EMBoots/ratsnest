@@ -203,7 +203,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1])[:1] in "45":
-            print(f"{self.command} {self.path} {args[1]}", flush=True)
+            # a request Python itself refuses has no path yet
+            print(f"{getattr(self, 'command', None) or '?'} {getattr(self, 'path', '?')!a} {args[1]}", flush=True)
+
+    def parse_request(self):
+        if self.raw_requestline[:2] == b"\x16\x03":      # the first bytes of an https connection
+            self.close_connection = True
+            print(f"{self.client_address[0]} tried https on this port, which speaks plain HTTP. In the Cloudflare Tunnel, set the service "
+                  "type to HTTP; at home, open http://, not https://", flush=True)
+            return False
+        return super().parse_request()
 
     def https(self):
         return (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"

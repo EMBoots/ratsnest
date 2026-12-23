@@ -1,5 +1,9 @@
 """The server's own tests, on a spare port with a throwaway data folder. Run: python tests/test_server.py"""
 import http.client
+import time
+import ssl
+import io
+import contextlib
 import json
 import os
 import re
@@ -112,6 +116,32 @@ class Files(unittest.TestCase):
     def test_html_and_svg_are_refused(self):
         for b in (b"<html><script>1</script>", b"<svg xmlns='http://www.w3.org/2000/svg'/>", b""):
             self.assertEqual(call("POST", "/api/files", b, raw=True)[0], 415)
+
+
+class NotHttp(unittest.TestCase):
+    """requests so broken that Python's server refuses them before it knows the path"""
+    def say(self, raw):
+        out, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors), socket.create_connection(("127.0.0.1", PORT), 5) as c:
+            c.sendall(raw)
+            c.shutdown(socket.SHUT_WR)
+            while c.recv(4096):
+                pass
+            time.sleep(.1)
+        self.assertNotIn("Traceback", errors.getvalue())
+        return out.getvalue()
+
+    def test_https_to_the_http_port(self):
+        tls, sent = ssl.MemoryBIO(), ssl.MemoryBIO()
+        ctx = ssl.create_default_context()
+        with self.assertRaises(ssl.SSLWantReadError):
+            ctx.wrap_bio(tls, sent, server_hostname="map.example").do_handshake()
+        hello = sent.read()
+        for raw in (hello, hello[:11] + b"a b c\r\n\r\n"):      # as it comes, and with bytes that look like a request line
+            self.assertIn("plain HTTP", self.say(raw + b"\n"))
+
+    def test_nonsense(self):
+        self.assertNotIn("\x1b", self.say(b"GET /\x1b[31m HTTP/9.x\r\n\r\n"))
 
 
 class Hosted(unittest.TestCase):
