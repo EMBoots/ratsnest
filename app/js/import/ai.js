@@ -77,7 +77,7 @@ export function aiDraft(answer, pictures = [], first = 0) {
     const a = ids.get(String(c?.from_device)), b = c?.to_device == null ? null : ids.get(String(c.to_device));
     if (!a || a === b) continue;
     out.cables.push({
-      a: { dev: a, port: text(c.from_port, 40) }, b: { dev: b || null, port: b ? text(c.to_port, 40) : '' }, color: Object.hasOwn(JACKETS, c.color) ? c.color : '', type: Object.hasOwn(CABLE_TYPES, c.type) ? c.type : '', label: text(c.label, 60),
+      each: true, a: { dev: a, port: text(c.from_port, 40) }, b: { dev: b || null, port: b ? text(c.to_port, 40) : '' }, color: Object.hasOwn(JACKETS, c.color) ? c.color : '', type: Object.hasOwn(CABLE_TYPES, c.type) ? c.type : '', label: text(c.label, 60),
       vlan: Number.isInteger(c.vlan) && c.vlan > 1 ? c.vlan : null, sure: clamp(c.confidence, 0.5), why: text(c.evidence, 240), pic: spot(c.box),
     });
   }

@@ -395,3 +395,13 @@ test('WAN ports that only a cable tells of, and two small boxes in one rack unit
   // two big switches in the same unit are a mistake, not half as wide
   assert.ok(plan(blankSite('T'), merge([aiDraft({ devices: [d('a', 'A', 'switch', 24, { u: 3 }), d('b', 'B', 'switch', 24, { u: 3 })], cables: [] })])).devices.every(x => !x.model.half));
 });
+test('a row of leads whose port numbers nobody could read stays a row of leads', () => {
+  const d = (id, kind, n, o) => ({ id, name: null, kind, rj45_ports: n, sfp_ports: 0, order_from_top: o, confidence: 0.8 }), c = (from_port, to_port) => ({ from_device: 'p', from_port, to_device: 's', to_port, confidence: 0.65 });
+  const a = { devices: [d('p', 'panel', 24, 1), d('s', 'switch', 48, 2)], cables: [c('1', '1'), c('2', '3'), c(null, null), c(null, null), c(null, null)] };
+  const p = plan(blankSite('T'), merge([aiDraft(a)]));
+  assert.deepEqual(p.cables.map(x => x.status), ['new', 'new', 'noport', 'noport', 'noport']);
+  assert.deepEqual(p.cables.map(x => x.on), [true, true, false, false, false], 'counted leads start ticked');
+  // the same lead read off two sources is still one
+  const twice = plan(blankSite('T'), merge([aiDraft({ ...a, devices: a.devices.map(x => ({ ...x, name: x.id })) }), aiDraft({ ...a, devices: a.devices.map(x => ({ ...x, name: x.id })), cables: a.cables.slice(0, 2) })]));
+  assert.equal(twice.cables.filter(x => x.status === 'new').length, 2);
+});

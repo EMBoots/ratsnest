@@ -152,7 +152,8 @@ class Folder(unittest.TestCase):
                 ("isn't one of", [device("d1", kind="toaster")], []), ("has no evidence", [{k: v for k, v in device("d1").items() if k != "evidence"}], []), ("doesn't belong", [device("d1", box=1)], []),
                 ("should be integer or null", [device("d1", rj45_ports="24")], []), ("same id", [device("d1"), device("d1")], []), ("isn't a device", two, [cable("d1", "1", "d7", "1")]),
                 ("picture 4 doesn't exist", [device("d1", picture=4)], []), ("same port, 5 of SW1", two, [cable("d1", "5", "d2", "1"), cable("d2", "2", "d1", "5")]),
-                ("which has 24 ports", two, [cable("d1", "40", "d2", "1")]), ("same one twice", [device("d1", name="A"), device("d2", name="a ")], []), ("from 0 to 1", [device("d1", confidence=95)], [])):
+                ("which has 24 ports", two, [cable("d1", "40", "d2", "1")]), ("same one twice", [device("d1", name="A"), device("d2", name="a ")], []), ("from 0 to 1", [device("d1", confidence=95)], []),
+                ("PP, a panel, has no cables", two, [cable("d1", "1", None, None)])):
             self.assertIn(words, about(devices, cables))
 
     def test_names_only(self):

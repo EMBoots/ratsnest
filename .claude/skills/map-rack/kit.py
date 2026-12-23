@@ -312,6 +312,9 @@ def check(a, pictures):
                 odd.append(f"cables[{i}] is in port {port} of {name}, which has {most} ports")
         if c["from_device"] == c["to_device"]:
             odd.append(f"cables[{i}] goes from {c['from_device']} to itself")
+    used = {c[e] for c in a["cables"] for e in ("from_device", "to_device")}
+    odd += [f"{d['name'] or d['id']}, a {d['kind']}, has no cables in the list. If the pictures show leads in it, list them, counted if they can't be read"
+            for d in a["devices"] if d["kind"] in ("panel", "switch") and d["id"] not in used]
     odd += [f"{' and '.join(f'cables[{i}]' for i in who)} are in the same port, {port} of {name}" for (name, port), who in ends.items() if len(who) > 1]
     return wrong, odd
 

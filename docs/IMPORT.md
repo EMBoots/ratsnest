@@ -61,6 +61,9 @@ For good results:
 - Labels at both ends of a cable are the surest way to have it matched. A cable that vanishes into a bundle is listed with an open end, and you
   say where it goes.
 
+Rows of short leads between a panel and a switch are listed even when the port numbers are too small to read. Those ports are counted, so check the first and the
+last lead of each row: if both are right, the ones in between usually are too.
+
 Port numbers read from photos are sometimes off by one or two. Hover over a row to see the photo it came from.
 
 ### With Claude Code

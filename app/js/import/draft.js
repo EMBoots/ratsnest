@@ -255,7 +255,8 @@ export function plan(site, draft, choice = {}) {
     const a = settle(c.a, choice.ports?.[`${c.id}:a`]), b = settle(c.b, choice.ports?.[`${c.id}:b`]);
     if (a.d === b.d) continue;
     // the same link told from the other end, or once more with less detail
-    if (rows.some(r => r.b.d && [[r.a, r.b], [r.b, r.a]].some(([p, q]) => p.d === a.d && q.d === b.d && (p.id === a.id || !a.id || !p.id) && (q.id === b.id || !b.id || !q.id) && (a.id && p.id === a.id || b.id && q.id === b.id || !a.id && !b.id)))) continue;
+    // (a photo's answer has one row per lead, so there several without port numbers are several leads)
+    if (!(c.each && !a.id && !b.id) && rows.some(r => r.b.d && [[r.a, r.b], [r.b, r.a]].some(([p, q]) => p.d === a.d && q.d === b.d && (p.id === a.id || !a.id || !p.id) && (q.id === b.id || !b.id || !q.id) && (a.id && p.id === a.id || b.id && q.id === b.id || !a.id && !b.id)))) continue;
     const row = { ...c, i, a: { ...c.a, ...a }, b: { ...c.b, ...b }, status: 'new', text: '' };
     const run = (x, y) => x.d.id && y.d.id && x.id && (() => { const f = farEnd(ix, x.d.id, x.id); return f && f.dev === y.d.id && (!y.id || PASSIVE.has(y.d.model.kind) || f.port === y.id) && f; })();
     const direct = (x, y) => { const q = x.d.id && y.d.id && x.id && ix.at.get(key(x.d.id, x.id)), o = q && otherEnd(q, x.d.id, x.id); return o && o.d === y.d.id && (!y.id || o.p === y.id) ? q : null; };

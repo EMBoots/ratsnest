@@ -28,13 +28,16 @@ It makes upright copies of the pictures in `<folder>/map-rack/` and numbers them
 ## 2. Read them
 Read `${CLAUDE_SKILL_DIR}/rules.md` first: it says what to report and in what form. Then:
 
-1. Look at every numbered picture once and work out which gear is the same across them.
+1. Look at every numbered picture once and work out which gear is the same across them. Before zooming, note the rows of leads: which panel goes to which
+   switch, and roughly how many. That shape is often easier to see in the whole picture than close up.
 2. Go device by device. Whenever a port number, a label or the end of a cable isn't plainly legible, look closer instead of guessing:
    `kit.py zoom "<folder>" <number> <left> <top> <right> <bottom>` with fractions of the picture from 0 to 1, for example `3 0.1 0.4 0.6 0.55`. It
-   prints the file to open. Go through a full switch or patch panel in several strips.
+   prints the file to open. Go through a full switch or patch panel in several strips, each with both ends of the leads in it. Zooming doesn't add detail that a
+   small picture doesn't have: once the numbers stay blurred, stop zooming and count, as the rules say. Illegible numbers are never a reason to drop a row
+   of leads.
 3. Read PDFs and diagrams the ordinary way.
-4. Ask the person about what the pictures leave open and they'd know offhand, a few questions at once and at most two rounds: which of two ports,
-   where a bundle goes, what an unlabelled box is. What they tell you counts as written down. What stays unknown stays null.
+4. Ask the person about what the pictures leave open and they'd know offhand, a few questions at once and at most two rounds: whether a row
+   of leads goes straight across (panel 1 to 24 into the switch's top row, say, which settles all of them at once), which of two ports, where a bundle goes, what an unlabelled box is. What they tell you counts as written down. What stays unknown stays null.
 
 ## 3. Write it down
 Write the answer to `<folder>/map-rack/answer.json`, then run `python "${CLAUDE_SKILL_DIR}/kit.py" pack "<folder>"`
