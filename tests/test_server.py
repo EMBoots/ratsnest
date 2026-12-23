@@ -207,7 +207,7 @@ class Hosted(unittest.TestCase):
         _, edit = self.join("editor", "ed")
         sid = call("POST", "/api/sites", {"data": {"name": "Shared"}}, edit)[1]["id"]
         self.assertEqual(call("GET", f"/api/sites/{sid}", headers=look)[0], 200)
-        for who, m, p, body in ((look, "PUT", f"/api/sites/{sid}", {"rev": 1, "data": {"name": "x"}}), (look, "POST", "/api/sites", {"data": {"name": "x"}}), (look, "POST", "/api/files", {}),
+        for who, m, p, body in ((look, "PUT", f"/api/sites/{sid}", {"rev": 1, "data": {"name": "x"}}), (look, "POST", "/api/sites", {"data": {"name": "x"}}), (look, "POST", "/api/files", {}), (look, "POST", "/api/read", {}), (look, "GET", "/api/read/x", None),
                                 (look, "DELETE", f"/api/sites/{sid}", None), (edit, "DELETE", f"/api/sites/{sid}", None), (edit, "GET", "/api/people", None),
                                 (edit, "POST", "/api/invites", {"role": "admin"}), (edit, "PUT", "/api/people/ed", {"role": "admin"}), (look, "DELETE", "/api/people/boss", None)):
             self.assertEqual(call(m, p, body, who)[0], 403, (m, p))
@@ -273,6 +273,138 @@ class Image(unittest.TestCase):
         with open(os.path.join(root, "Dockerfile"), encoding="utf-8") as f:
             copied = set(re.search(r"^COPY (.*\.py) \./$", f.read(), re.M).group(1).split())
         self.assertEqual(copied, {n for n in os.listdir(root) if n.endswith(".py")})
+
+
+class FakeClaude(server.BaseHTTPRequestHandler):
+    """stands in for the API: answers with the next script in `plays`, keeps what it was sent"""
+    plays, seen = [], []
+
+    def do_POST(self):
+        self.seen.append((dict(self.headers), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        play = self.plays.pop(0)
+        if isinstance(play, tuple):
+            out = json.dumps({"type": "error", "error": {"type": "x", "message": play[1]}}).encode()
+            self.send_response(play[0])
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            return self.wfile.write(out)
+        self.send_response(200)
+        self.end_headers()
+        for ev in play:
+            self.wfile.write(f"event: {ev['type']}\ndata: {json.dumps(ev)}\n\n".encode())
+
+    def log_message(self, *a):
+        pass
+
+
+ANSWER = {"summary": "One switch", "devices": [{"id": "d1", "kind": "switch"}], "cables": [], "vlans": [], "not_readable": []}
+
+
+def play(text=None, stop="end_turn"):
+    text = json.dumps(ANSWER) if text is None else text
+    return [{"type": "message_start", "message": {"usage": {"input_tokens": 100_000, "output_tokens": 1}}}, {"type": "ping"},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+            {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+            *({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": text[i:i + 7]}} for i in range(0, len(text), 7)),
+            {"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 10_000}}, {"type": "message_stop"}]
+
+
+class Reading(unittest.TestCase):
+    JPEG = "/9j/4AAQSkZJRg=="
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fake = server.Server(("127.0.0.1", 0), FakeClaude)
+        threading.Thread(target=cls.fake.serve_forever, daemon=True).start()
+        cls.was = server.reader.API, server.reader.RETRY_AFTER
+        server.reader.API, server.reader.RETRY_AFTER = f"http://127.0.0.1:{cls.fake.server_address[1]}/v1/messages", (0, 0)
+
+    @classmethod
+    def tearDownClass(cls):
+        server.reader.API, server.reader.RETRY_AFTER = cls.was
+        cls.fake.shutdown()
+        cls.fake.server_close()
+
+    def setUp(self):
+        os.environ["ANTHROPIC_API_KEY"] = "test-key-not-real"
+        FakeClaude.plays.clear()
+        FakeClaude.seen.clear()
+        server.reader._jobs.clear()
+
+    def tearDown(self):
+        os.environ.pop("ANTHROPIC_API_KEY", None)
+        os.environ.pop("RATSNEST_AI_DAILY", None)
+
+    def read(self, *plays, **req):
+        FakeClaude.plays[:] = plays
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code, got, _ = call("POST", "/api/read", {"kind": "space", "pictures": [{"data": self.JPEG, "w": 40, "h": 30, "name": "a.jpg"}], **req})
+            if code != 202:
+                return got
+            for _ in range(200):
+                now = call("GET", "/api/read/" + got["job"])[1]
+                if now["state"] != "working":
+                    break
+                time.sleep(0.02)
+        self.log = out.getvalue()
+        return now
+
+    def test_reads_a_picture(self):
+        got = self.read(play(), known=["SW-CORE"], hint="the closet")
+        self.assertEqual((got["state"], got["result"], got["cost"]), ("done", ANSWER, 0.6))
+        headers, body = FakeClaude.seen[0]
+        self.assertEqual({k.lower(): v for k, v in headers.items()}["x-api-key"], "test-key-not-real")
+        self.assertEqual(body["output_config"]["format"]["type"], "json_schema")
+        self.assertEqual([c["type"] for c in body["messages"][0]["content"]], ["text", "image", "text"])
+        self.assertIn("SW-CORE", body["messages"][0]["content"][-1]["text"])
+        self.assertNotIn("test-key-not-real", json.dumps(got) + self.log + json.dumps(call("GET", "/api/me")[1]))
+
+    def test_the_schema_is_one_the_api_takes(self):
+        def walk(s):
+            if s.get("type") == "object":
+                self.assertIs(s["additionalProperties"], False)
+                self.assertEqual(sorted(s["required"]), sorted(s["properties"]))
+                self.assertFalse({"minimum", "maximum", "nullable"} & set(s))
+            for x in [*s.get("properties", {}).values(), *s.get("anyOf", []), *([s["items"]] if "items" in s else [])]:
+                walk(x)
+        walk(server.reader.SCHEMA)
+
+    def test_tries_again_when_it_is_worth_it(self):
+        self.assertEqual(self.read((529, "busy"), play(stop="schema_enforcement_failed"), play())["state"], "done")
+        self.assertEqual(len(FakeClaude.seen), 3)
+        self.assertIn("busy", self.read((529, "a"), (500, "b"), (429, "c"))["error"])
+        self.assertEqual(self.read([{"type": "error", "error": {"type": "overloaded_error"}}], play())["state"], "done")
+
+    def test_says_what_is_wrong(self):
+        for p, words in [((401, "invalid x-api-key"), "API key"), ((400, "Your credit balance is too low"), "credit"), (play(stop="refusal"), "declined"), (play(stop="max_tokens"), "too much")]:
+            FakeClaude.seen.clear()
+            got = self.read(p)
+            self.assertEqual(got["state"], "failed")
+            self.assertIn(words, got["error"])
+            self.assertEqual(len(FakeClaude.seen), 1)
+        self.assertIn("broken", self.read(play("{oops"), play("{oops"), play("{oops"))["error"])
+
+    def test_refuses_what_is_not_a_picture(self):
+        for req in ({"pictures": [{"data": "aGVsbG8=", "w": 1, "h": 1}]}, {"pictures": ["x"]}, {"pictures": []}, {"kind": "x"}, {"pdf": "aGVsbG8="}, {"pictures": [{"data": self.JPEG, "w": 1, "h": 1}] * 17}):
+            self.assertIn("error", self.read(**req))
+        self.assertEqual(FakeClaude.seen, [])
+
+    def test_off_without_a_key(self):
+        del os.environ["ANTHROPIC_API_KEY"]
+        self.assertEqual(call("GET", "/api/me")[1]["ai"], {"on": False})
+        self.assertIn("no Anthropic API key", self.read()["error"])
+
+    def test_so_many_a_day(self):
+        os.environ["RATSNEST_AI_DAILY"] = str(server.reader._used() + 1)
+        self.assertEqual(self.read(play())["state"], "done")
+        self.assertIn("used up", self.read(play())["error"])
+        self.assertEqual(call("GET", "/api/me")[1]["ai"]["left"], 0)
+
+    def test_a_reading_is_only_its_own_persons(self):
+        server.reader._jobs["j"] = {"user": "ann", "state": "done", "devices": 0, "cables": 0, "result": {}, "cost": 0, "error": "", "cancelled": False, "at": 0}
+        self.assertIsNone(server.reader.look("bob", "j"))
+        self.assertEqual(call("GET", "/api/read/j")[0], 404)
 
 
 if __name__ == "__main__":

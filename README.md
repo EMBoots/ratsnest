@@ -23,6 +23,8 @@ It opens on **The Burrow**, a made-up office with a few faults planted in it (se
 - **The whole building.** Rooms, cabinets, wall racks, wall jacks, access points, cameras, desks, and the cable runs between them.
 - **Port-to-port cabling.** Click a port, press `C`, click the other one. Patch panels and wall jacks pass through, so clicking any port shows
   the whole path from end to end.
+- **Import.** Photos or a video of the rack, switch, router and firewall configs, port maps in Excel, CSV or Word, PDFs and diagrams. You look over
+  what was found before it goes on the map. See [docs/IMPORT.md](docs/IMPORT.md).
 - **Pages linked both ways.** Type `[[` for a device, port, rack, cable or page, `/` for blocks. Port maps, rack drawings and connection tables
   in a page are live. Clicking a link flies the 3D view there, and each device lists the pages that mention it.
 - **Unplug.** Press `P` and click anything to see what would lose power or the network, counting PoE, power strips, UPSs and backup links.
@@ -52,6 +54,8 @@ deleted sites in `trash/`. Copy the folder to back it up.
 
 ## Limits
 
+- Photos, video, PDFs and loose documents are read by Claude through Anthropic's API, which needs a key and costs a little each time. Configs and
+  tables are read without it.
 - Everyone with an account sees every site; there's no sharing per site.
 - It's a map you keep, not a monitor: it doesn't scan the network or know whether something is really up.
 - Two windows on the same site don't merge. The second one to save is asked which version to keep.

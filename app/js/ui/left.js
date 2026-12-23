@@ -5,6 +5,7 @@ import { checks, trust, weakSpots } from '../net.js';
 import { S, edit, kids, movePage, pageOf } from '../store.js';
 import { startPlace } from '../scene.js';
 import { go } from './bits.js';
+import { openImport } from './import.js';
 import { createPage, pageMenu } from './pages.js';
 import { T } from './tabs.js';
 
@@ -59,7 +60,7 @@ function map() {
   }).join('');
   out += site.racks.filter(k => !done.has(k.id)).map(k => rack(k, 0)).join('') + loose.filter(d => !done.has(d.id)).map(d => dev(d, 0)).join('');
   if (out) return out;
-  return q ? '<div class="empty">Nothing by that name.</div>' : `<div class="empty"><b>An empty floor</b><p>Draw a room, stand a rack in it, then fill the rack.</p><button type="button" class="btn primary" data-do="room">Draw a room</button><button type="button" class="btn" data-do="tab-add">Add equipment</button></div>`;
+  return q ? '<div class="empty">Nothing by that name.</div>' : `<div class="empty"><b>An empty floor</b><p>Draw a room, stand a rack in it, then fill the rack.</p><button type="button" class="btn primary" data-do="room">Draw a room</button><button type="button" class="btn" data-do="tab-add">Add equipment</button><p>Or start from what you have: photos of the rack, switch configs or a port map.</p><button type="button" class="btn" data-do="import">${ic('up')}Import</button></div>`;
 }
 
 // ------------------------------------------------------------ pages
@@ -103,7 +104,7 @@ function add() {
   const model = (m) => row(`data-model="${esc(m.id)}"`, KIND_ICON[m.kind], m.name, what(m));
   const places = [ok('room') && row('data-do="room"', 'room', 'Room', 'draw it'), ...RACK_SIZES.map((r, i) => ok(r.name, 'rack') && row(`data-rack="${i}"`, 'rack', r.name, r.u + 'U'))].filter(Boolean);
   const own = S.site.models.filter(m => ok(m.name, KINDS[m.kind])).map(m => row(`data-model="${esc(m.id)}"`, KIND_ICON[m.kind], m.name, what(m), `<button type="button" class="hbtn" data-do="model" data-m="${esc(m.id)}" title="Change this model">${I.pencil}</button>`));
-  return `${group('Places', places)}${group('Your models', own)}${group('In a rack', BUILTIN.filter(m => isRacked(m) && ok(m.name, KINDS[m.kind])).map(model))}${group('Around the building', BUILTIN.filter(m => !isRacked(m) && ok(m.name, KINDS[m.kind])).map(model))}
+  return `${q ? '' : `<div class="ad-new"><button type="button" class="btn" data-do="import" title="From photos, video, configs, port maps or documents">${ic('up')}Import from photos or files</button></div>`}${group('Places', places)}${group('Your models', own)}${group('In a rack', BUILTIN.filter(m => isRacked(m) && ok(m.name, KINDS[m.kind])).map(model))}${group('Around the building', BUILTIN.filter(m => !isRacked(m) && ok(m.name, KINDS[m.kind])).map(model))}
     <div class="ad-new"><button type="button" class="btn" data-do="model">${ic('plus')}Make your own model</button></div>`;
 }
 export function modelDialog(id) {
@@ -146,6 +147,7 @@ function click(e) {
   switch (b?.dataset.do) {
     case 'room': return startPlace({ kind: 'room' });
     case 'tab-add': return showLeft('add');
+    case 'import': return openImport();
     case 'model': return modelDialog(b.dataset.m);
     case 'newpage': return void createPage();
     case 'subpage': shut.delete('p' + page); return void createPage({ parent: page });

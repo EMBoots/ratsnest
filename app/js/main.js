@@ -8,6 +8,7 @@ import { duplicateSel, initProps, moveSel, show } from './ui/props.js';
 import { createPage, flushPage, initPages } from './ui/pages.js';
 import { initTabs, openTab, setMode, show3d } from './ui/tabs.js';
 import { closeSearch, openSearch, setCommands } from './ui/search.js';
+import { openImport } from './ui/import.js';
 import { meMenu, signedOut, whoAmI } from './ui/account.js';
 
 const body = document.body;
@@ -25,6 +26,7 @@ async function siteMenu(at) {
   menu(at, [{ head: 'Sites' }, ...list.map(s => ({ label: s.name, on: s.id === S.id, sc: `${s.devices}`, run: () => s.id !== S.id && openSite(s.id).catch(e => toast(e.message)) })), '-',
     can && { label: 'New site…', icon: 'plus', run: askName },
     can && { label: 'New copy of the demo', icon: 'home', run: () => newSite(demoSite()).catch(e => toast(e.message)) },
+    can && { label: 'Import into this site…', icon: 'camera', run: () => openImport() },
     can && { label: 'Bring in a site file…', icon: 'up', run: importSite },
     { label: 'Save this site as a file', icon: 'down', run: () => { flushPage(); download(`${S.id}.ratsnest.json`, JSON.stringify(S.site, null, 1)); } }, admin && '-',
     admin && { label: 'Delete this site…', icon: 'trash', danger: true, run: () => dialog(`Delete ${S.site.name}?`, '<p>It goes to the trash folder next to the app\'s data, so it can be put back by hand.</p>', [{ label: 'Keep it' }, { label: 'Delete', danger: true, run: async () => { try { await api('DELETE', '/api/sites/' + S.id); await boot(true); } catch (e) { toast(e.message); } } }]) }]);
@@ -66,6 +68,7 @@ const COMMANDS = [
   { label: 'New page', icon: 'plus', words: 'write document', run: () => createPage() },
   { label: 'Cable list', icon: 'table', words: 'table schedule csv labels', run: () => openTab('cables', 'doc') },
   { label: 'Add equipment', icon: 'box', words: 'device rack switch place', run: () => showLeft('add') },
+  { label: 'Import photos, video, configs or a port map', icon: 'up', words: 'camera picture cisco excel csv pdf upload scan document', run: () => openImport() },
   { label: 'Draw a room', icon: 'room', run: () => startPlace({ kind: 'room' }) },
   { label: 'Make your own model', icon: 'pencil', words: 'custom switch', run: () => modelDialog() },
   { label: 'Unplug and see what goes down', icon: 'unplug', sc: 'P', words: 'outage simulate failure', run: () => { show3d(); run('unplug'); } },

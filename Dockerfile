@@ -9,7 +9,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 # every .py module server.py needs (tests/test_server.py checks this list)
-COPY server.py accounts.py libs.py ./
+COPY server.py accounts.py libs.py reader.py ./
 COPY app ./app
 
 RUN useradd --system --uid 1000 --home /app ratsnest \

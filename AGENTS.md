@@ -5,7 +5,7 @@ A 3D network map with linked documentation. A sibling of Peeg (https://github.co
 ## Run and test
 ```powershell
 python server.py                        # http://localhost:8770 (RATSNEST_PORT, RATSNEST_DATA to change)
-npm test                                # tracing, outages, checks (Node's own runner, no packages)
+npm test                                # tracing, outages, checks, importing (Node's own runner, no packages)
 python tests/test_server.py             # the server, on a spare port with throwaway data
 $env:RATSNEST_AUTH=1; $env:RATSNEST_PORT=8771; $env:RATSNEST_DATA="$env:TEMP\rn"; python server.py   # try hosted mode here
 ```
@@ -18,6 +18,8 @@ $env:RATSNEST_AUTH=1; $env:RATSNEST_PORT=8771; $env:RATSNEST_DATA="$env:TEMP\rn"
 - **Change hardware through `edit()`** and pages through `editPages()`/`writePage()` in `store.js`, or undo and saving miss it.
 - **Hosted, everything needs a sign-in** except what `PUBLIC` in `server.py` lists. Anything other than `RATSNEST_HOST=127.0.0.1` turns it on.
   New routes that write go through `allow()`; in the browser, `S.ro` / `looking()` is the look-only role. The server has the last word.
+- **Import** ends in a draft (`app/js/import/draft.js` says what's in it) that a person looks over; no source writes to the site by itself. Configs and
+  tables stay in the browser. Only `reader.py` talks to the Claude API, only after somebody presses Read, and the key never leaves the server.
 - A new `.py` module goes in the Dockerfile's `COPY` line too (a test checks).
 - Commits and PRs carry no AI co-author or "generated with" lines.
 - The owner's sites are in `data/`. Test in a site you make yourself, and clean up after.
@@ -27,6 +29,7 @@ $env:RATSNEST_AUTH=1; $env:RATSNEST_PORT=8771; $env:RATSNEST_DATA="$env:TEMP\rn"
 |---|---|
 | `server.py`, `libs.py` | saving with revisions, uploads, static files; library cache |
 | `accounts.py` | people, roles, invite links, sign-ins, slowing down guesses |
+| `reader.py` | reading photos and documents with Claude: prompts, answer schema, background jobs, daily limit |
 | `Dockerfile`, `docker-compose.yml`, `.github/` | the image, the Portainer stack, the build (`docs/HOSTING.md`) |
 | `app/js/login.js`, `app/js/ui/account.js` | the sign-in page; the account menu and People |
 | `app/js/catalog.js` | device models and where their ports are |
@@ -34,6 +37,8 @@ $env:RATSNEST_AUTH=1; $env:RATSNEST_PORT=8771; $env:RATSNEST_DATA="$env:TEMP\rn"
 | `app/js/viewer.js`, `shapes.js` | Three.js: building the scene, picking, placing, camera |
 | `app/js/scene.js` | toolbar and modes (connect, place, unplug), labels, post-its |
 | `app/js/store.js` | the open site, undo, saving, conflicts |
+| `app/js/import/` | no DOM except `media.js`: `configs.js` (platforms), `tables.js` (Excel, CSV, Word), `ai.js` (Claude's answers, taking secrets out), `draft.js` (matching with the site, building) |
+| `app/js/ui/import.js` | the Import window |
 | `app/js/editor.js` | the page editor, ported from Peeg's `noteeditor.js` |
 | `app/js/ui/` | panels, tabs, pages, cable list, search |
 

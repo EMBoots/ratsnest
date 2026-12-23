@@ -7,6 +7,7 @@
   DELETE /api/sites/<id>        moves it to data/trash/
   POST /api/files?name=         a picture or PDF for a page (raw body)      -> {id, url}
   GET  /files/<id>
+  POST /api/read                have pictures or a document read (reader.py) -> {job};  GET or DELETE /api/read/<job> to follow or stop it
   /api/me, /api/auth/…, /api/people, /api/invites    who's signed in, and the accounts (accounts.py)
 
 On your own computer it listens on 127.0.0.1 and there's no signing in. With RATSNEST_HOST set to anything else (the Docker image does)
@@ -17,6 +18,8 @@ Settings (environment variables, all optional):
   RATSNEST_HOST, RATSNEST_PORT, RATSNEST_DATA
   RATSNEST_AUTH=1                              ask for a sign-in on 127.0.0.1 too
   RATSNEST_ADMIN_USER, RATSNEST_ADMIN_PASSWORD make the first account from these instead of the setup code
+  ANTHROPIC_API_KEY                            lets it read photos, video and documents (reader.py); off without one
+  RATSNEST_AI_DAILY, RATSNEST_AI_MODEL         most readings a day (40), and the Claude model that does them
 """
 import base64
 import datetime
@@ -37,6 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import accounts
 import libs
+import reader
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(ROOT, "app")
@@ -45,6 +49,7 @@ HOST = os.environ.get("RATSNEST_HOST") or "127.0.0.1"
 PORT = int(os.environ.get("RATSNEST_PORT") or 8770)
 AUTH = HOST not in ("127.0.0.1", "localhost") or os.environ.get("RATSNEST_AUTH") == "1"
 libs.folder = os.path.join(DATA, "libs")
+reader.folder = DATA
 
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 FILE_RE = re.compile(r"[a-f0-9]{24}\.(png|jpg|gif|webp|pdf)")
@@ -190,7 +195,7 @@ def csp():
         html = f.read()
     inline = re.findall(r"<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S)
     hashes = " ".join("'sha256-" + base64.b64encode(hashlib.sha256(s.replace("\r\n", "\n").encode()).digest()).decode() + "'" for s in inline)
-    return ("default-src 'self'; script-src 'self' " + hashes + "; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; "
+    return ("default-src 'self'; script-src 'self' " + hashes + "; img-src 'self' data: blob: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
             "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'")
 
 
@@ -296,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.command not in ("GET", "HEAD"):
                 self.close_connection = True      # its body may still be unread, and would be taken for the next request
             self.send(e.code, e.body)
-        except accounts.Refused as e:
+        except (accounts.Refused, reader.Refused) as e:
             self.close_connection = True
             self.send(400, {"error": str(e)})
         except (BrokenPipeError, ConnectionResetError):
@@ -407,9 +412,11 @@ class Handler(BaseHTTPRequestHandler):
     def route(self, method, path):
         get = method in ("GET", "HEAD")
         if path == "/api/me" and get:
-            return self.send(200, {"auth": True, **accounts.me(self.user)} if AUTH else {"auth": False, "role": "admin"})
+            return self.send(200, {"auth": True, **accounts.me(self.user), "ai": reader.status()} if AUTH else {"auth": False, "role": "admin", "ai": reader.status()})
         if AUTH and path.startswith(("/api/me/", "/api/people", "/api/invites")):
             return self.people(method, path)
+        if path == "/api/read" or path.startswith("/api/read/"):
+            return self.read(method, path[len("/api/read/"):])
         if not get:
             self.allow(*(("admin",) if method == "DELETE" else ("admin", "editor")))
         if path == "/api/sites":
@@ -445,6 +452,18 @@ class Handler(BaseHTTPRequestHandler):
         elif get and not path.startswith("/api/"):
             return self.static(path)
         raise Problem(404, "Not found")
+
+    def read(self, method, job):
+        self.allow("admin", "editor")
+        if method == "POST" and not job:
+            return self.send(202, {"job": reader.start(self.user, self.json_body(reader.MAX_BODY))})
+        if job and method == "DELETE":
+            reader.stop(self.user, job)
+            return self.send(200, {"ok": True})
+        found = reader.look(self.user, job) if method == "GET" and job else None
+        if not found:
+            raise Problem(404, "That reading isn't here any more")
+        self.send(200, found)
 
     def static(self, path):
         full = os.path.normpath(os.path.join(APP, path.lstrip("/") or "index.html"))
