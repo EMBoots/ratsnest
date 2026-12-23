@@ -19,7 +19,8 @@ $env:RATSNEST_AUTH=1; $env:RATSNEST_PORT=8771; $env:RATSNEST_DATA="$env:TEMP\rn"
 - **Hosted, everything needs a sign-in** except what `PUBLIC` in `server.py` lists. Anything other than `RATSNEST_HOST=127.0.0.1` turns it on.
   New routes that write go through `allow()`; in the browser, `S.ro` / `looking()` is the look-only role. The server has the last word.
 - **Import** ends in a draft (`app/js/import/draft.js` says what's in it) that a person looks over; no source writes to the site by itself. Configs and
-  tables stay in the browser. Only `reader.py` talks to the Claude API, only after somebody presses Read, and the key never leaves the server.
+  tables stay in the browser. Only `reader.py` talks to the Claude API, only after somebody presses Read, with that person's own
+  key. There's no key for the whole server, and keys never go back to a browser.
 - A new `.py` module goes in the Dockerfile's `COPY` line too (a test checks).
 - Commits and PRs carry no AI co-author or "generated with" lines.
 - The owner's sites are in `data/`. Test in a site you make yourself, and clean up after.

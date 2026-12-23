@@ -54,8 +54,8 @@ deleted sites in `trash/`. Copy the folder to back it up.
 
 ## Limits
 
-- Photos, video, PDFs and loose documents are read by Claude through Anthropic's API, which needs a key and costs a little each time. Configs and
-  tables are read without it.
+- Photos, video, PDFs and loose documents are read by Claude through Anthropic's API. Everybody uses their own key for that, and it costs a little
+  each time. Configs and tables are read without it.
 - Everyone with an account sees every site; there's no sharing per site.
 - It's a map you keep, not a monitor: it doesn't scan the network or know whether something is really up.
 - Two windows on the same site don't merge. The second one to save is asked which version to keep.

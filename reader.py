@@ -1,10 +1,12 @@
 """Reading photos, video stills and loose documents with Claude: what gear is there, and which cable goes where.
 
-Off until ANTHROPIC_API_KEY is set where the server runs. The key stays here: the browser is only told whether there is one. Nothing is sent
-until somebody presses Read, and nothing goes on a map until they've looked at the answer.
+Everybody reads with their own API key, which they put in themselves; there's no key for the whole server. With accounts it's kept with the
+account (accounts.py), without them in data/ai-key.json. The key stays here: the browser is only told its last four characters. Nothing is
+sent until somebody presses Read, and nothing goes on a map until they've looked at the answer.
 
-  start(user, request) -> job id     the reading runs on its own thread, because Cloudflare cuts a request off after 100 seconds
-  look(user, job)      -> how it's going, then the answer
+  check(key)                -> the key, if Anthropic accepts it
+  start(user, key, request) -> job id     the reading runs on its own thread, because Cloudflare cuts a request off after 100 seconds
+  look(user, job)           -> how it's going, then the answer
 
 Plain HTTP on purpose: the server is standard library only. The API is described at https://platform.claude.com/docs/en/api/messages
 """
@@ -14,13 +16,14 @@ import datetime
 import http.client
 import json
 import os
+import re
 import secrets
 import threading
 import time
 import urllib.error
 import urllib.request
 
-API = "https://api.anthropic.com/v1/messages"
+API = "https://api.anthropic.com/v1"
 MODEL = os.environ.get("RATSNEST_AI_MODEL") or "claude-opus-5-6"
 PRICES = {"claude-opus-5-6": (4, 20), "claude-opus-5-5": (4, 20), "claude-sonnet-5-6": (2, 10), "claude-fable-5-2": (8, 40)}     # $ per million tokens, in and out
 MAX_BODY, MAX_PICTURES, MAX_TEXT = 24 << 20, 16, 300_000
@@ -39,8 +42,23 @@ class Again(Exception):
     """worth another try"""
 
 
-def key():
-    return (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+def local_key():
+    """the key on your own computer, where there are no accounts"""
+    try:
+        with open(os.path.join(folder, "ai-key.json"), encoding="utf-8") as f:
+            return str(json.load(f)["key"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
+def set_local_key(key):
+    path = os.path.join(folder, "ai-key.json")
+    if key:
+        with open(os.open(path + ".part", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            json.dump({"key": key}, f)
+        os.replace(path + ".part", path)
+    elif os.path.exists(path):
+        os.remove(path)
 
 
 def daily():
@@ -50,27 +68,29 @@ def daily():
         return 40
 
 
-def _used(add=0):
-    """readings started today, kept on disk so a restart doesn't hand out a fresh day"""
+def _used(user, add=0):
+    """readings this person started today, kept on disk so a restart doesn't hand out a fresh day"""
     path, today = os.path.join(folder, "ai-usage.json"), datetime.date.today().isoformat()
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
-        n = int(d["count"]) if d["day"] == today else 0
+        people = dict(d["people"]) if d["day"] == today else {}
+        n = int(people.get(user or "", 0))
     except (OSError, ValueError, KeyError, TypeError):
-        n = 0
+        people, n = {}, 0
     if add:
+        people[user or ""] = n + add
         with open(path + ".part", "w", encoding="utf-8") as f:
-            json.dump({"day": today, "count": n + add}, f)
+            json.dump({"day": today, "people": people}, f)
         os.replace(path + ".part", path)
     return n + add
 
 
-def status():
-    if not key():
+def status(user, key):
+    if not key:
         return {"on": False}
     with _lock:
-        return {"on": True, "model": MODEL, "left": max(0, daily() - _used())}
+        return {"on": True, "ends": key[-4:], "model": MODEL, "left": max(0, daily() - _used(user))}
 
 
 # ------------------------------------------------------------------ what's asked
@@ -203,11 +223,13 @@ def _said(e):
         text = ""
     print(f"[reader] the API answered {e.code}: {text[:500]}", flush=True)
     if e.code == 401:
-        return "Anthropic doesn't accept the API key this server has. Whoever runs it can put in another one"
+        return "Anthropic doesn't accept your API key. It may be mistyped, expired or deleted"
     if e.code == 403:
-        return "This server's API key isn't allowed to do that"
+        return "Your API key isn't allowed to do that"
+    if "anthropic-workspace-id" in text:
+        return "That key is for a whole organization. Make one whose scope is a single workspace"
     if "credit balance" in text:
-        return "The Anthropic account behind this server is out of credit"
+        return "Your Anthropic account is out of credit"
     if e.code == 404:
         return f"Anthropic doesn't know the model '{MODEL}'"
     if e.code == 413:
@@ -215,12 +237,33 @@ def _said(e):
     return "Anthropic turned the request down" + (f": {text[:300]}" if text else f" (error {e.code})")
 
 
-def _once(job, system, content):
+def _headers(key):
+    return {"Authorization": "Bearer " + key, "anthropic-version": "2026-10-21"}
+
+
+def check(key):
+    """Listing the models is free and only works with a good key. If Anthropic can't be asked right now, the key is taken as it is."""
+    key = str(key or "").strip()
+    if not re.fullmatch(r"[\x21-\x7e]{16,400}", key):
+        raise Refused("That doesn't look like an API key. It starts with sk-ant-")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(API + "/models?limit=1", headers=_headers(key)), timeout=15):
+            pass
+    except urllib.error.HTTPError as e:
+        with e:
+            if e.code in (400, 401, 403):
+                raise Refused(_said(e))
+    except (OSError, http.client.HTTPException) as e:
+        print(f"[reader] couldn't check a key: {type(e).__name__}", flush=True)
+    return key
+
+
+def _once(job, key, system, content):
     body = {"model": MODEL, "max_tokens": MAX_TOKENS, "stream": True, "system": system, "messages": [{"role": "user", "content": content}],
             "output_config": {"effort": "high" if system is SPACE else "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
             "fallbacks": "default"}
-    req = urllib.request.Request(API, json.dumps(body).encode(), {
-        "Content-Type": "application/json", "x-api-key": key(), "anthropic-version": "2026-10-21", "anthropic-beta": "server-side-fallback-2026-07-01"})
+    req = urllib.request.Request(API + "/messages", json.dumps(body).encode(), {
+        **_headers(key), "Content-Type": "application/json", "anthropic-beta": "server-side-fallback-2026-07-01"})
     blocks, usage, stop, until = {}, {}, None, time.monotonic() + LONGEST
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
@@ -269,11 +312,11 @@ def _once(job, system, content):
         raise Again("The answer came back broken. Try again")
 
 
-def _run(job, system, content):
+def _run(job, key, system, content):
     try:
         for wait in (*RETRY_AFTER, None):
             try:
-                job["result"], job["state"] = _once(job, system, content), "done"
+                job["result"], job["state"] = _once(job, key, system, content), "done"
                 return
             except Again as e:
                 if wait is None:
@@ -292,24 +335,26 @@ def _run(job, system, content):
         job["at"] = time.monotonic()
 
 
-def start(user, req):
-    if not key():
-        raise Refused("This server has no Anthropic API key, so it can't read pictures yet")
+def start(user, key, req):
+    if not key:
+        raise Refused("Reading this needs your own Anthropic API key. Put it in first")
     system, content = _question(req)
     with _lock:
         for k in [k for k, j in _jobs.items() if j["state"] != "working" and time.monotonic() - j["at"] > KEEP]:
             del _jobs[k]
         busy = [j for j in _jobs.values() if j["state"] == "working" and not j["cancelled"]]
-        if len(busy) >= AT_ONCE or any(j["user"] == user for j in busy):
-            raise Refused("Something is being read already. Wait for that to finish")
-        if _used() >= daily():
-            raise Refused(f"That's today's {daily()} readings used up. RATSNEST_AI_DAILY on the server sets how many there are")
-        _used(1)
+        if any(j["user"] == user for j in busy):
+            raise Refused("Something is being read for you already. Wait for that to finish")
+        if len(busy) >= AT_ONCE:
+            raise Refused("The server is busy reading for other people. Try again in a few minutes")
+        if _used(user) >= daily():
+            raise Refused(f"That's your {daily()} readings for today used up. RATSNEST_AI_DAILY on the server sets how many everyone gets")
+        _used(user, 1)
         jid = secrets.token_urlsafe(16)
         job = _jobs[jid] = {"user": user, "state": "working", "at": time.monotonic(), "cancelled": False, "devices": 0, "cables": 0, "cost": 0, "result": None, "error": ""}
     print(f"[reader] {user or 'someone'} is having {sum(c['type'] == 'image' for c in content)} pictures and "
           f"{sum(c['type'] == 'document' for c in content)} PDFs read by {MODEL}", flush=True)
-    threading.Thread(target=_run, args=(job, system, content), daemon=True).start()
+    threading.Thread(target=_run, args=(job, key, system, content), daemon=True).start()
     return jid
 
 

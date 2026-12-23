@@ -144,11 +144,12 @@ class NotHttp(unittest.TestCase):
         self.assertNotIn("\x1b", self.say(b"GET /\x1b[31m HTTP/9.x\r\n\r\n"))
 
 
-class Hosted(unittest.TestCase):
+class WithPeople:
     """RATSNEST_HOST=0.0.0.0, as in Docker: everybody signs in"""
     PW = "correct horse 9"
 
     def setUp(self):
+        super().setUp()
         for n in ("accounts.json", "sessions.json"):
             if os.path.exists(os.path.join(tmp.name, n)):
                 os.remove(os.path.join(tmp.name, n))
@@ -157,6 +158,7 @@ class Hosted(unittest.TestCase):
         self.admin = self.sign("setup", {"code": accounts.setup_code, "user": "Boss", "password": self.PW})
 
     def tearDown(self):
+        super().tearDown()
         server.AUTH = False
 
     def sign(self, what, body, **headers):
@@ -168,6 +170,8 @@ class Hosted(unittest.TestCase):
         token = call("POST", "/api/invites", {"role": role}, self.admin)[1]["token"]
         return token, self.sign("join", {"token": token, "user": name, "password": self.PW})
 
+
+class Hosted(WithPeople, unittest.TestCase):
     def test_nothing_without_signing_in(self):
         for m, p in (("GET", "/api/sites"), ("GET", "/api/me"), ("GET", "/api/people"), ("GET", "/files/" + "a" * 24 + ".png"), ("POST", "/api/sites"), ("POST", "/api/files"),
                      ("PUT", "/api/sites/x"), ("DELETE", "/api/sites/x"), ("GET", "/css/../api/sites"), ("GET", "//api/sites"), ("GET", "/%61pi/sites")):
@@ -279,6 +283,15 @@ class FakeClaude(server.BaseHTTPRequestHandler):
     """stands in for the API: answers with the next script in `plays`, keeps what it was sent"""
     plays, seen = [], []
 
+    def do_GET(self):      # the list of models, which is how a key is checked
+        code, text = {"Bearer sk-ant-wrong-000000": (401, "invalid"), "Bearer sk-ant-organization": (400, "must include the anthropic-workspace-id header"),
+                      "Bearer sk-ant-while-it-is-down": (529, "busy")}.get(self.headers["Authorization"], (200, ""))
+        out = json.dumps({"error": {"message": text}}).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
     def do_POST(self):
         self.seen.append((dict(self.headers), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
         play = self.plays.pop(0)
@@ -309,7 +322,7 @@ def play(text=None, stop="end_turn"):
             {"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 10_000}}, {"type": "message_stop"}]
 
 
-class Reading(unittest.TestCase):
+class WithClaude:
     JPEG = "/9j/4AAQSkZJRg=="
 
     @classmethod
@@ -317,7 +330,7 @@ class Reading(unittest.TestCase):
         cls.fake = server.Server(("127.0.0.1", 0), FakeClaude)
         threading.Thread(target=cls.fake.serve_forever, daemon=True).start()
         cls.was = server.reader.API, server.reader.RETRY_AFTER
-        server.reader.API, server.reader.RETRY_AFTER = f"http://127.0.0.1:{cls.fake.server_address[1]}/v1/messages", (0, 0)
+        server.reader.API, server.reader.RETRY_AFTER = f"http://127.0.0.1:{cls.fake.server_address[1]}/v1", (0, 0)
 
     @classmethod
     def tearDownClass(cls):
@@ -326,35 +339,50 @@ class Reading(unittest.TestCase):
         cls.fake.server_close()
 
     def setUp(self):
-        os.environ["ANTHROPIC_API_KEY"] = "test-key-not-real"
+        super().setUp()
         FakeClaude.plays.clear()
         FakeClaude.seen.clear()
         server.reader._jobs.clear()
 
     def tearDown(self):
-        os.environ.pop("ANTHROPIC_API_KEY", None)
+        super().tearDown()
         os.environ.pop("RATSNEST_AI_DAILY", None)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(os.path.join(tmp.name, "ai-usage.json"))
 
-    def read(self, *plays, **req):
+    def read(self, *plays, who=None, **req):
         FakeClaude.plays[:] = plays
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code, got, _ = call("POST", "/api/read", {"kind": "space", "pictures": [{"data": self.JPEG, "w": 40, "h": 30, "name": "a.jpg"}], **req})
+            code, got, _ = call("POST", "/api/read", {"kind": "space", "pictures": [{"data": self.JPEG, "w": 40, "h": 30, "name": "a.jpg"}], **req}, who)
             if code != 202:
                 return got
             for _ in range(200):
-                now = call("GET", "/api/read/" + got["job"])[1]
+                now = call("GET", "/api/read/" + got["job"], headers=who)[1]
                 if now["state"] != "working":
                     break
                 time.sleep(0.02)
         self.log = out.getvalue()
         return now
 
+    def used_key(self):
+        return FakeClaude.seen[-1][0]["Authorization"]
+
+
+class Reading(WithClaude, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        server.reader.set_local_key("test-key-not-real")
+
+    def tearDown(self):
+        super().tearDown()
+        server.reader.set_local_key(None)
+
     def test_reads_a_picture(self):
         got = self.read(play(), known=["SW-CORE"], hint="the closet")
         self.assertEqual((got["state"], got["result"], got["cost"]), ("done", ANSWER, 0.6))
-        headers, body = FakeClaude.seen[0]
-        self.assertEqual({k.lower(): v for k, v in headers.items()}["x-api-key"], "test-key-not-real")
+        body = FakeClaude.seen[0][1]
+        self.assertEqual(self.used_key(), "Bearer test-key-not-real")
         self.assertEqual(body["output_config"]["format"]["type"], "json_schema")
         self.assertEqual([c["type"] for c in body["messages"][0]["content"]], ["text", "image", "text"])
         self.assertIn("SW-CORE", body["messages"][0]["content"][-1]["text"])
@@ -391,12 +419,25 @@ class Reading(unittest.TestCase):
         self.assertEqual(FakeClaude.seen, [])
 
     def test_off_without_a_key(self):
-        del os.environ["ANTHROPIC_API_KEY"]
+        os.environ["ANTHROPIC_API_KEY"] = "the-stacks-own-key"      # which nobody reads with
+        self.addCleanup(os.environ.pop, "ANTHROPIC_API_KEY")
+        self.assertEqual(call("DELETE", "/api/me/key")[:2], (200, {"on": False}))
         self.assertEqual(call("GET", "/api/me")[1]["ai"], {"on": False})
-        self.assertIn("no Anthropic API key", self.read()["error"])
+        self.assertIn("your own Anthropic API key", self.read()["error"])
+        self.assertEqual(FakeClaude.seen, [])
+
+    def test_a_key_is_checked_before_it_is_kept(self):
+        for bad, words in (("sk-ant-wrong-000000", "doesn't accept"), ("sk-ant-organization", "single workspace"), ("short", "look like"), ("sk-ant-two\nlines-000000", "look like"), (None, "look like")):
+            code, got, _ = call("PUT", "/api/me/key", {"key": bad})
+            self.assertEqual(code, 400)
+            self.assertIn(words, got["error"])
+        self.assertEqual(server.reader.local_key(), "test-key-not-real")
+        for good in ("sk-ant-while-it-is-down", " sk-ant-good-1234 "):
+            self.assertEqual(call("PUT", "/api/me/key", {"key": good})[1]["ends"], good.strip()[-4:])
+            self.assertEqual(server.reader.local_key(), good.strip())
 
     def test_so_many_a_day(self):
-        os.environ["RATSNEST_AI_DAILY"] = str(server.reader._used() + 1)
+        os.environ["RATSNEST_AI_DAILY"] = "1"
         self.assertEqual(self.read(play())["state"], "done")
         self.assertIn("used up", self.read(play())["error"])
         self.assertEqual(call("GET", "/api/me")[1]["ai"]["left"], 0)
@@ -405,6 +446,59 @@ class Reading(unittest.TestCase):
         server.reader._jobs["j"] = {"user": "ann", "state": "done", "devices": 0, "cables": 0, "result": {}, "cost": 0, "error": "", "cancelled": False, "at": 0}
         self.assertIsNone(server.reader.look("bob", "j"))
         self.assertEqual(call("GET", "/api/read/j")[0], 404)
+
+
+class OwnKeys(WithClaude, WithPeople, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _, self.ann = self.join("editor", "ann")
+        _, self.bob = self.join("editor", "bob")
+        self.assertEqual(call("PUT", "/api/me/key", {"key": "sk-ant-of-ann-aaaa"}, self.ann)[1]["ends"], "aaaa")
+
+    def ai(self, who):
+        return call("GET", "/api/me", headers=who)[1]["ai"]
+
+    def test_everybody_reads_with_their_own(self):
+        self.assertIn("your own", self.read(play(), who=self.bob)["error"])
+        self.assertIn("your own", self.read(play(), who=self.admin)["error"])
+        self.assertEqual(FakeClaude.seen, [])
+        call("PUT", "/api/me/key", {"key": "sk-ant-of-bob-bbbb"}, self.bob)
+        for who, key in ((self.ann, "sk-ant-of-ann-aaaa"), (self.bob, "sk-ant-of-bob-bbbb")):
+            self.assertEqual(self.read(play(), who=who)["state"], "done")
+            self.assertEqual(self.used_key(), "Bearer " + key)
+        accounts.init(tmp.name)      # as after a restart
+        self.assertEqual((self.ai(self.ann)["ends"], self.ai(self.bob)["ends"]), ("aaaa", "bbbb"))
+
+    def test_nobody_else_gets_to_see_it(self):
+        for who in (self.admin, self.ann, self.bob):
+            for path in ("/api/me", "/api/people"):
+                self.assertNotIn("sk-ant", json.dumps(call("GET", path, headers=who)[1]))
+        self.assertEqual(self.ai(self.bob), {"on": False})
+        self.assertEqual(call("PUT", "/api/me/key", {"key": "sk-ant-of-nobody-00"})[0], 401)
+
+    def test_the_daily_limit_is_each_persons_own(self):
+        os.environ["RATSNEST_AI_DAILY"] = "1"
+        call("PUT", "/api/me/key", {"key": "sk-ant-of-bob-bbbb"}, self.bob)
+        self.assertEqual(self.read(play(), who=self.ann)["state"], "done")
+        self.assertIn("used up", self.read(play(), who=self.ann)["error"])
+        self.assertEqual((self.ai(self.ann)["left"], self.ai(self.bob)["left"]), (0, 1))
+        self.assertEqual(self.read(play(), who=self.bob)["state"], "done")
+
+    def test_when_it_goes_away(self):
+        call("POST", "/api/me/password", {"old": self.PW, "password": "a new one 123"}, self.ann)
+        self.assertTrue(accounts.ai_key("ann"))                    # your own new password keeps it
+        call("PUT", "/api/people/ann", {"password": "set by the admin 1"}, self.admin)
+        self.assertEqual(accounts.ai_key("ann"), "")               # somebody else's doesn't
+        call("PUT", "/api/me/key", {"key": "sk-ant-of-bob-bbbb"}, self.bob)
+        call("DELETE", "/api/people/bob", headers=self.admin)
+        self.assertFalse(self.ai(self.join("editor", "bob")[1])["on"])
+        with open(os.path.join(tmp.name, "accounts.json"), encoding="utf-8") as f:
+            self.assertNotIn("sk-ant", f.read())
+
+    def test_somebody_who_may_only_look(self):
+        call("PUT", "/api/people/ann", {"role": "viewer"}, self.admin)
+        self.assertEqual(call("PUT", "/api/me/key", {"key": "sk-ant-of-ann-cccc"}, self.ann)[0], 403)
+        self.assertEqual(call("DELETE", "/api/me/key", headers=self.ann)[1], {"on": False})
 
 
 if __name__ == "__main__":

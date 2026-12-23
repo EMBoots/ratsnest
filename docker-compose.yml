@@ -3,7 +3,6 @@
 #   TUNNEL_TOKEN        token of the Cloudflare Tunnel made for Ratsnest (Zero Trust > Networks > Tunnels)
 #   RATSNEST_DATA_DIR   NAS folder for accounts, sites and pictures   e.g. /volume1/docker/ratsnest/data
 #   RATSNEST_LAN_PORT   optional: port for http://<NAS-IP>:<port> on your home network (default 8770)
-#   ANTHROPIC_API_KEY   optional: lets Import read photos, video and documents
 
 services:
   ratsnest:
@@ -12,8 +11,7 @@ services:
     restart: unless-stopped
     environment:
       TZ: America/New_York
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      # RATSNEST_AI_DAILY: 40      # most readings a day
+      # RATSNEST_AI_DAILY: 40      # most photo and document readings a day for each person, on their own API key
       # Optional: make the admin account on first start instead of using the setup code from the log.
       # Remove these two lines again after the first start.
       # RATSNEST_ADMIN_USER: frank

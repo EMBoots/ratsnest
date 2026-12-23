@@ -1,10 +1,13 @@
 """Accounts, invite links and sign-ins (hosted mode only). Same approach as Peeg: scrypt password hashes, sign-in tokens and invite
 links stored only as hashes, wrong passwords slowed down.
 
-  data/accounts.json   {"users": {name: {password, role, display, created}}, "invites": {hash: {id, by, role, note, expires}}}
+  data/accounts.json   {"users": {name: {password, role, display, created, ai_key?}}, "invites": {hash: {id, by, role, note, expires}}}
   data/sessions.json   {hash: {user, expires, seen}}
 
 Both files are read once at start and kept in memory; every change is written straight away.
+
+ai_key is that person's own Anthropic API key. It has to be sent to Anthropic, so unlike a password it can't be kept as a hash: whoever can
+read the data folder can read it. It never goes to a browser, and it goes away with the account.
 """
 import hashlib
 import hmac
@@ -162,6 +165,23 @@ def set_password(name, password):
         _acc["users"][name]["password"] = _hash(check_password(password))
         _save()
         end_all(name)
+
+
+def ai_key(name):
+    return _acc["users"].get(name, {}).get("ai_key") or ""
+
+
+def set_ai_key(name, key):
+    """None takes it out"""
+    with _lock:
+        if name not in _acc["users"]:
+            raise Refused("There's nobody with that name")
+        rec = _acc["users"][name]
+        if key:
+            rec["ai_key"] = key
+        elif not rec.pop("ai_key", None):
+            return
+        _save()
 
 
 def _other_admins(name):

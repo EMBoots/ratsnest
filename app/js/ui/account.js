@@ -4,6 +4,7 @@ import { S, api, flush } from '../store.js';
 import { flushPage } from './pages.js';
 
 const ROLES = { admin: 'Admin', editor: 'Can edit', viewer: 'Can look' };
+export const KEY_HELP = 'https://github.com/EMBoots/ratsnest/blob/main/docs/IMPORT.md#your-api-key';
 const roles = (now) => Object.entries(ROLES).map(([k, n]) => `<option value="${k}"${k === now ? ' selected' : ''}>${n}</option>`).join('');
 
 export async function whoAmI() {
@@ -16,6 +17,7 @@ export async function whoAmI() {
 export function meMenu(at) {
   menu(at, [{ head: `${S.me.user}, ${ROLES[S.me.role].toLowerCase()}` },
     S.me.role === 'admin' && { label: 'People…', icon: 'plus', run: people },
+    (!S.ro || S.me.ai?.on) && { label: 'Anthropic API key…', icon: 'search', run: () => aiKey() },
     { label: 'Change password…', icon: 'pencil', run: password }, '-',
     { label: 'Sign out', icon: 'x', run: signOut }]);
 }
@@ -40,6 +42,21 @@ function password() {
   } }]);
 }
 
+/** everybody has photos and documents read with their own key; `done` runs after it changed */
+export function aiKey(done) {
+  const has = S.me.ai?.on, put = async (method, body, say) => { S.me.ai = await api(method, '/api/me/key', body); toast(say); done?.(); };
+  dialog('Your Anthropic API key', `<p>${has ? `Your key ends in <b class="mono">${esc(S.me.ai.ends)}</b>. Put in another one to replace it.` : 'Import has photos, video and documents read by Claude with your key, and your Anthropic account pays for it.'}</p>
+    ${S.ro ? '' : `<label class="f wide"><span>${has ? 'New key' : 'Key'}</span><input name="key" type="password" required maxlength="400" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>`}
+    <p class="faint">${S.me.auth ? 'Only you can use it, and nobody sees it in Ratsnest. It\'s kept on the server, so whoever runs that could get at it. A spending limit at Anthropic is a good idea.' : 'It\'s kept in the data folder on this computer.'} <a href="${KEY_HELP}" target="_blank" rel="noopener">How to get one</a></p>`,
+  [{ label: 'Cancel' }, has && { label: 'Remove it', danger: true, run: () => { put('DELETE', undefined, 'Your key is gone from here').catch(e => toast(e.message)); } }, !S.ro && { label: 'Save', primary: true, run: async (f) => {
+    const b = $('[type=submit]', f);
+    if (b.disabled) return false;
+    b.disabled = true;
+    b.textContent = 'Checking it…';
+    try { await put('PUT', { key: f.elements.key.value }, 'Your key is saved'); } catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Save'; return false; }
+  } }].filter(Boolean));
+}
+
 async function people() {
   const { el } = dialog('People', '<div class="ppl"><p class="faint">Loading…</p></div>', [{ label: 'Done', primary: true }]), box = $('.ppl', el);
   let link = '';
@@ -57,7 +74,7 @@ async function people() {
     const b = e.target.closest('button'), user = b?.closest('[data-user]')?.dataset.user;
     if (!b) return;
     if ('copy' in b.dataset) { try { await navigator.clipboard.writeText(link); toast('Copied'); } catch { $('.newlink input', box).select(); toast('Press Ctrl+C to copy it'); } return; }
-    if ('reset' in b.dataset) return dialog(`New password for ${user}`, `${pw('password', 'At least 10 characters', 'new-password')}<p class="faint">Tell them what it is; they can change it under their name. It signs them out everywhere.</p>`, [{ label: 'Cancel' }, { label: 'Set it', primary: true, run: async (f) => { try { await api('PUT', '/api/people/' + encodeURIComponent(user), { password: f.elements.password.value }); toast('Password set'); if (user === S.me.user) location.replace('/login.html'); } catch (x) { toast(x.message); return false; } } }]);
+    if ('reset' in b.dataset) return dialog(`New password for ${user}`, `${pw('password', 'At least 10 characters', 'new-password')}<p class="faint">Tell them what it is; they can change it under their name. It signs them out everywhere${user === S.me.user ? '' : ' and takes out their Anthropic API key'}.</p>`, [{ label: 'Cancel' }, { label: 'Set it', primary: true, run: async (f) => { try { await api('PUT', '/api/people/' + encodeURIComponent(user), { password: f.elements.password.value }); toast('Password set'); if (user === S.me.user) location.replace('/login.html'); } catch (x) { toast(x.message); return false; } } }]);
     if ('remove' in b.dataset) return dialog(`Remove ${user}?`, '<p>They can\'t sign in any more. Everything they made stays.</p>', [{ label: 'Keep them' }, { label: 'Remove', danger: true, run: go(async () => { await api('DELETE', '/api/people/' + encodeURIComponent(user)); if (user === S.me.user) location.replace('/login.html'); }) }]);
     if ('withdraw' in b.dataset) return go(() => api('DELETE', '/api/invites/' + b.closest('[data-invite]').dataset.invite))();
     if ('inviteNew' in b.dataset) return go(async () => { const { token } = await api('POST', '/api/invites', { role: $('[data-newrole]', box).value, note: $('[data-note]', box).value }); link = `${location.origin}/login.html#invite=${token}`; })();

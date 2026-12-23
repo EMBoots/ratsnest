@@ -5,13 +5,13 @@ import { $, $$, I, KIND_ICON, esc, h, ic, on, plural, toast } from '../core.js';
 import { CABLE_TYPES, JACKETS, KINDS, isRacked, portOf, portsOf } from '../catalog.js';
 import { S, api, edit, editPages, looking, newPage, select, undo } from '../store.js';
 import { view } from '../scene.js';
+import { KEY_HELP, aiKey } from './account.js';
 import { readConfig } from '../import/configs.js';
 import { build, merge, plan } from '../import/draft.js';
 import { ROLES, guess, mdTables, parseCsv, readDocx, readXlsx, tableDraft } from '../import/tables.js';
 import { aiDraft, scrub } from '../import/ai.js';
 import { packed, pdfData, readPicture, readVideo } from '../import/media.js';
 
-const HELP = 'https://github.com/EMBoots/ratsnest/blob/main/docs/HOSTING.md#reading-photos-video-and-documents';
 const MOST_PICTURES = 16, BIG = 200 << 20;
 let st = null, box = null, n = 0;
 const fresh = () => ({ step: 'files', items: [], answers: [], pics: [], choice: { match: {}, name: {}, kind: {}, ports: {}, on: {}, to: {} }, rack: 'new', sheets: false, hint: '', edit: new Set(), pic: null, job: null, cost: 0 });
@@ -37,7 +37,7 @@ export function openImport(files) {
   $('.modal-card', box).focus();
   if (files) take(files);
 }
-const key = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal:not(.imp)')) { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key === 'Tab') trap(e); };
+const key = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal:not(.imp)')) { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key === 'Tab' && !document.querySelector('.modal:not(.imp)')) trap(e); };
 function trap(e) {
   const f = $$('button, input, select, textarea, summary, a[href]', box).filter(x => !x.disabled && x.offsetParent), i = f.indexOf(document.activeElement);
   if (f.length && (e.shiftKey ? i <= 0 : i === f.length - 1)) { e.preventDefault(); f.at(e.shiftKey ? -1 : 0).focus(); }
@@ -144,9 +144,9 @@ function table(i, t, k) {
 }
 function reading(ai, unread, pics) {
   const pdfs = unread.filter(i => i.pdf).length, texts = unread.filter(i => i.text).length, what = [pics && plural(pics, 'picture'), pdfs && plural(pdfs, 'PDF'), texts && plural(texts, 'text')].filter(Boolean).join(' and ');
-  if (!ai) return `<div class="imp-ai">${ic('warn')}<div><b>Reading ${pics ? 'pictures' : 'this'} needs an API key</b><p>Photos, video and loose documents are read by Claude, Anthropic's AI. Whoever runs this server can switch that on with a key: <a href="${HELP}" target="_blank" rel="noopener">how to do it</a>. Configs and tables work without one.</p></div></div>`;
+  if (!ai) return `<div class="imp-ai">${ic('warn')}<div><b>Reading ${pics ? 'pictures' : 'this'} needs your own API key</b><p>Photos, video and loose documents are read by Claude, Anthropic's AI. Put in your Anthropic API key to use it: <a href="${KEY_HELP}" target="_blank" rel="noopener">how to get one</a>. Configs and tables work without one.</p></div>${btn('key', 'Add your key', '', 'primary')}</div>`;
   if (st.job) return `<div class="imp-ai">${ic('search')}<div><b class="going">${esc(st.job.say)}</b><p>This can take a few minutes. You can close this window and come back.</p></div>${btn('stop', 'Stop')}</div>`;
-  return `<div class="imp-ai">${ic('search')}<div><b>Have ${what} read by Claude</b><p>${[pics && (pics > 1 ? 'The pictures' : 'The picture'), pdfs && 'the PDF', texts && 'the text, without its passwords,'].filter(Boolean).join(' and ').replace(/^t/, 'T')} and your device names go to Anthropic for this${unread.some(i => i.video) ? '; the video itself and its sound don\'t' : ''}.${pdfs ? ' Passwords in a PDF go along too, so check that there are none.' : ''} ${pics > MOST_PICTURES ? `Only ${MOST_PICTURES} pictures go in at once, so the rest is read after that.` : pics ? 'Straight, sharp and close enough to read the port numbers works best.' : ''}</p>
+  return `<div class="imp-ai">${ic('search')}<div><b>Have ${what} read by Claude</b><p>${[pics && (pics > 1 ? 'The pictures' : 'The picture'), pdfs && 'the PDF', texts && 'the text, without its passwords,'].filter(Boolean).join(' and ').replace(/^t/, 'T')} and your device names go to Anthropic for this${unread.some(i => i.video) ? '; the video itself and its sound don\'t' : ''}.${pdfs ? ' Passwords in a PDF go along too, so check that there are none.' : ''} ${pics > MOST_PICTURES ? `Only ${MOST_PICTURES} pictures go in at once, so the rest is read after that.` : pics ? 'Straight, sharp and close enough to read the port numbers works best.' : ''} It's paid with your key, ending in ${esc(S.me.ai.ends)}. <button type="button" class="link" data-i="key">Change it</button></p>
     <input class="field" data-k="hint" data-hint maxlength="1000" value="${esc(st.hint)}" placeholder="Anything worth knowing? “Left rack is the ISP's”"></div>${btn('read', 'Read', '', 'primary')}</div>`;
 }
 
@@ -266,6 +266,7 @@ function click(e) {
     case 'remove': { const i = st.items.find(x => x.id === it); if (i.read) return toast('Its answer is in the list already. Start over to leave it out'); i.pics?.forEach(p => URL.revokeObjectURL(p.url)); st.items = st.items.filter(x => x !== i); return draw(); }
     case 'again': { const site = st.site; drop(); st = { ...fresh(), site }; return draw(); }
     case 'read': return read();
+    case 'key': return aiKey(() => { if (box) draw(); });
     case 'stop': if (st.job.id) api('DELETE', '/api/read/' + st.job.id).catch(() => {}); st.job = null; return draw();
     case 'review': st.step = 'review'; $('.imp-b', box).scrollTop = 0; return draw();
     case 'back': st.step = 'files'; return draw();

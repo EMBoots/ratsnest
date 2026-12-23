@@ -47,8 +47,7 @@ the port, cable label, colour, type, VLAN. With a patch panel or jack column the
 addresses, serials, rack and U fills in devices. Ratsnest's own cable list CSV reads back in.
 
 ## Photos, video, PDFs and other documents
-These are read by Claude, so they need an API key on the server ([HOSTING.md](HOSTING.md#reading-photos-video-and-documents)), and they're only sent
-when you press **Read**.
+These are read by Claude with [your own API key](#your-api-key), and they're only sent when you press **Read**.
 
 For good results:
 - One photo straight on for the whole rack, then close-ups of each switch and panel, near enough to read the port numbers.
@@ -57,3 +56,19 @@ For good results:
   say where it goes.
 
 Port numbers read from photos are sometimes off by one or two. Hover over a row to see the place in the photo it came from.
+
+### Your API key
+Everybody uses their own, and pays for their own readings.
+
+1. Sign in at https://platform.claude.com (a Claude Console account, separate from claude.ai) and put some credit on it.
+2. **API keys → Create key**. Make it a personal key for a **single workspace**; a key for the whole organization doesn't work here. Setting a monthly spend
+   limit for that workspace is a good idea.
+3. In Ratsnest: your name (top right) → **Anthropic API key…**, or **Add your key** in the Import window. On your own computer, where there's no
+   signing in, it's only in the Import window. The key is checked with Anthropic, which costs nothing, and then kept.
+
+- **Cost:** the review shows roughly what each reading cost. Probably 10 to 50 cents each, more with many pictures. Everybody gets 40 readings a day.
+- **What's sent:** the pictures (made smaller, without the place and time they were taken), a video's stills but not the video, or the document, along with the
+  names of your devices. Passwords are taken out of text, but not out of PDFs or photos.
+- **What's kept:** Ratsnest doesn't store the pictures. Anthropic keeps requests to this model for 30 days. Your key stays on the server until you
+  take it out; nobody sees it in Ratsnest, but whoever runs the server could get at it.
+- **Model:** Claude Opus 5.6. If its safety filter declines a picture, Anthropic's API tries a fallback model by itself.

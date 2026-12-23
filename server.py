@@ -8,6 +8,7 @@
   POST /api/files?name=         a picture or PDF for a page (raw body)      -> {id, url}
   GET  /files/<id>
   POST /api/read                have pictures or a document read (reader.py) -> {job};  GET or DELETE /api/read/<job> to follow or stop it
+  PUT  /api/me/key              your own Anthropic API key  {key}  -> what /api/me says about it;  DELETE takes it out
   /api/me, /api/auth/…, /api/people, /api/invites    who's signed in, and the accounts (accounts.py)
 
 On your own computer it listens on 127.0.0.1 and there's no signing in. With RATSNEST_HOST set to anything else (the Docker image does)
@@ -18,8 +19,7 @@ Settings (environment variables, all optional):
   RATSNEST_HOST, RATSNEST_PORT, RATSNEST_DATA
   RATSNEST_AUTH=1                              ask for a sign-in on 127.0.0.1 too
   RATSNEST_ADMIN_USER, RATSNEST_ADMIN_PASSWORD make the first account from these instead of the setup code
-  ANTHROPIC_API_KEY                            lets it read photos, video and documents (reader.py); off without one
-  RATSNEST_AI_DAILY, RATSNEST_AI_MODEL         most readings a day (40), and the Claude model that does them
+  RATSNEST_AI_DAILY, RATSNEST_AI_MODEL         most readings a day for each person (40), and the Claude model that does them
 """
 import base64
 import datetime
@@ -403,16 +403,35 @@ class Handler(BaseHTTPRequestHandler):
                 accounts.set_role(name, b["role"])
             if "password" in b:
                 accounts.set_password(name, b["password"])
+                if name != self.user:      # whoever set it could sign in as them, and would be reading at their expense
+                    accounts.set_ai_key(name, None)
             return self.send(200, {"ok": True})
         if path.startswith("/api/people/") and method == "DELETE":
             accounts.remove(name)
             return self.send(200, {"ok": True})
         raise Problem(404, "Not found")
 
+    def ai_key(self):
+        return accounts.ai_key(self.user) if AUTH else reader.local_key()
+
+    def own_key(self, method):
+        if method == "PUT":
+            self.allow("admin", "editor")
+            key = reader.check(self.json_body(8192).get("key"))
+        elif method == "DELETE":
+            key = None
+        else:
+            raise Problem(404, "Not found")
+        accounts.set_ai_key(self.user, key) if AUTH else reader.set_local_key(key)
+        self.send(200, reader.status(self.user, key))
+
     def route(self, method, path):
         get = method in ("GET", "HEAD")
         if path == "/api/me" and get:
-            return self.send(200, {"auth": True, **accounts.me(self.user), "ai": reader.status()} if AUTH else {"auth": False, "role": "admin", "ai": reader.status()})
+            who = {"auth": True, **accounts.me(self.user)} if AUTH else {"auth": False, "role": "admin"}
+            return self.send(200, {**who, "ai": reader.status(self.user, self.ai_key())})
+        if path == "/api/me/key":
+            return self.own_key(method)
         if AUTH and path.startswith(("/api/me/", "/api/people", "/api/invites")):
             return self.people(method, path)
         if path == "/api/read" or path.startswith("/api/read/"):
@@ -456,7 +475,7 @@ class Handler(BaseHTTPRequestHandler):
     def read(self, method, job):
         self.allow("admin", "editor")
         if method == "POST" and not job:
-            return self.send(202, {"job": reader.start(self.user, self.json_body(reader.MAX_BODY))})
+            return self.send(202, {"job": reader.start(self.user, self.ai_key(), self.json_body(reader.MAX_BODY))})
         if job and method == "DELETE":
             reader.stop(self.user, job)
             return self.send(200, {"ok": True})
@@ -516,6 +535,8 @@ def main():
         srv = Server((HOST, PORT), Handler)
     except OSError as e:
         sys.exit(f"Port {PORT} is taken: Ratsnest may already be running at http://localhost:{PORT}  ({e})")
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        print("ANTHROPIC_API_KEY isn't used: everybody puts in their own key, in Ratsnest. You can take it out of the settings", flush=True)
     libs.warm()
     print(f"Ratsnest is at http://localhost:{PORT}  (data in {DATA}, {'with sign-in' if AUTH else 'this computer only'})", flush=True)
     # Docker stops a container with SIGTERM: stop taking requests, let a save that's being written finish, then go
