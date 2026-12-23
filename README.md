@@ -40,6 +40,11 @@ It opens on **The Burrow**, a made-up office with a few faults planted in it (se
 | `R` | Turn while placing | `Shift D` | Duplicate |
 | `Del` | Delete | `Ctrl Z` `Ctrl Y` | Undo, redo |
 
+## Hosting it
+
+There's a Docker image and a Portainer stack with a Cloudflare Tunnel: see [docs/HOSTING.md](docs/HOSTING.md). Hosted, everyone signs in, and each
+person can look, edit or be an admin. Started from `start.bat` it answers only this computer and there's no signing in.
+
 ## Your data
 
 Everything is in `data/`: one JSON file per site in `sites/`, pictures in `files/`, one backup per day of use in `backups/` (the last 14), and
@@ -47,6 +52,6 @@ deleted sites in `trash/`. Copy the folder to back it up.
 
 ## Limits
 
-- **This computer only.** There are no accounts, so the server doesn't answer other machines. Hosting it needs sign-in first.
+- Everyone with an account sees every site; there's no sharing per site.
 - It's a map you keep, not a monitor: it doesn't scan the network or know whether something is really up.
 - Two windows on the same site don't merge. The second one to save is asked which version to keep.

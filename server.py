@@ -7,30 +7,43 @@
   DELETE /api/sites/<id>        moves it to data/trash/
   POST /api/files?name=         a picture or PDF for a page (raw body)      -> {id, url}
   GET  /files/<id>
+  /api/me, /api/auth/…, /api/people, /api/invites    who's signed in, and the accounts (accounts.py)
 
-There are no accounts yet, so it only listens on this computer. Writes need the X-Ratsnest header and a Host we know, which keeps
-other web pages open in the same browser from talking to it.
+On your own computer it listens on 127.0.0.1 and there's no signing in. With RATSNEST_HOST set to anything else (the Docker image does)
+everyone has to sign in; there's no way to switch that off. Writes always need the X-Ratsnest header, which other web pages open in the
+same browser can't send.
+
+Settings (environment variables, all optional):
+  RATSNEST_HOST, RATSNEST_PORT, RATSNEST_DATA
+  RATSNEST_AUTH=1                              ask for a sign-in on 127.0.0.1 too
+  RATSNEST_ADMIN_USER, RATSNEST_ADMIN_PASSWORD make the first account from these instead of the setup code
 """
 import base64
 import datetime
 import glob
 import hashlib
+import http.cookies
+import ipaddress
 import json
 import os
 import re
 import secrets
 import shutil
+import signal
 import sys
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import accounts
 import libs
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(ROOT, "app")
 DATA = os.path.abspath(os.environ.get("RATSNEST_DATA") or os.path.join(ROOT, "data"))
+HOST = os.environ.get("RATSNEST_HOST") or "127.0.0.1"
 PORT = int(os.environ.get("RATSNEST_PORT") or 8770)
+AUTH = HOST not in ("127.0.0.1", "localhost") or os.environ.get("RATSNEST_AUTH") == "1"
 libs.folder = os.path.join(DATA, "libs")
 
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -40,6 +53,9 @@ KEEP_BACKUPS = 14
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
          ".pdf": "application/pdf", ".json": "application/json"}
+COOKIE = "ratsnest_session"
+# what somebody who isn't signed in may load: the sign-in page and what it's made of
+PUBLIC = ("/login.html", "/icon.svg", "/css/", "/js/", "/lib/")
 _lock = threading.RLock()
 
 
@@ -183,18 +199,44 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "Ratsnest"
     sys_version = ""
 
+    timeout = 120      # seconds a connection may sit there saying nothing
+
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1])[:1] in "45":
             print(f"{self.command} {self.path} {args[1]}", flush=True)
 
+    def https(self):
+        return (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+
+    def visitor(self):
+        """The visitor's address, for slowing down guesses. Cloudflare sets this header itself, so nobody outside can choose it."""
+        try:
+            return str(ipaddress.ip_address((self.headers.get("CF-Connecting-IP") or "").strip()))
+        except ValueError:
+            return self.client_address[0]
+
+    def token(self):
+        try:
+            c = http.cookies.SimpleCookie(self.headers.get("Cookie") or "")
+        except http.cookies.CookieError:
+            return None
+        return c[COOKIE].value if COOKIE in c else None
+
+    def cookie(self, token):
+        age = accounts.SESSION_DAYS * 86400 if token else 0
+        return {"Set_Cookie": f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}" + ("; Secure" if self.https() else "")}
+
     def send(self, code, body, ctype="application/json", **headers):
         if not isinstance(body, bytes):
             body = json.dumps(body, ensure_ascii=False).encode()
+            headers.setdefault("Cache_Control", "no-store")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        if self.https():
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
         for k, v in headers.items():
             self.send_header(k.replace("_", "-"), v)
         self.end_headers()
@@ -211,10 +253,10 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(413, "That's too big")
         return self.rfile.read(n)
 
-    def json_body(self):
+    def json_body(self, limit=MAX_SITE):
         try:
-            v = json.loads(self.body(MAX_SITE))
-        except ValueError:
+            v = json.loads(self.body(limit))
+        except (ValueError, RecursionError):
             raise Problem(400, "That isn't JSON")
         if not isinstance(v, dict):
             raise Problem(400, "Expected an object")
@@ -222,21 +264,36 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_any(self):
         try:
-            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
-            if host not in ("localhost", "127.0.0.1"):
-                self.close_connection = True
-                raise Problem(403, "Open Ratsnest at http://localhost")
+            path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+            if path == "/api/health" and self.command in ("GET", "HEAD"):
+                return self.send(200, {"ok": True})
+            self.known_host()
+            if AUTH and (self.headers.get("X-Forwarded-Proto") or "").lower() == "http":
+                return self.to_https()
             if self.command not in ("GET", "HEAD") and self.headers.get("X-Ratsnest") != "1":
                 self.close_connection = True
                 raise Problem(403, "Missing the X-Ratsnest header")
-            path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+            if path == "/api/auth/status" and self.command == "GET":
+                return self.send(200, {"auth": AUTH, "setup": AUTH and not accounts.has_users()})
+            if path.startswith("/api/auth/") and self.command == "POST":
+                return self.auth(path[len("/api/auth/"):])
+            self.user = accounts.session_user(self.token()) if AUTH else None
+            if AUTH and not self.user and not path.startswith(PUBLIC):
+                if self.command in ("GET", "HEAD") and not path.startswith(("/api/", "/files/")):
+                    return self.send(302, b"", "text/plain", Location="/login.html", Cache_Control="no-store")
+                raise Problem(401, "Sign in first")
             self.route(self.command, path)
         except Problem as e:
             if self.command not in ("GET", "HEAD"):
                 self.close_connection = True      # its body may still be unread, and would be taken for the next request
             self.send(e.code, e.body)
+        except accounts.Refused as e:
+            self.close_connection = True
+            self.send(400, {"error": str(e)})
         except (BrokenPipeError, ConnectionResetError):
             pass
+        except TimeoutError:
+            self.close_connection = True
         except Exception as e:
             print(f"{self.command} {self.path}: {type(e).__name__}: {e}", flush=True)
             self.close_connection = True
@@ -244,17 +301,117 @@ class Handler(BaseHTTPRequestHandler):
 
     do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = handle_any
 
+    def known_host(self):
+        """On this computer only its own names are answered, so another site can't point its name here and read along."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
+        if not AUTH and host not in ("localhost", "127.0.0.1"):
+            self.close_connection = True
+            raise Problem(403, "Open Ratsnest at http://localhost")
+
+    def to_https(self):
+        """behind the tunnel, passwords and sign-ins never travel over plain http"""
+        host = self.headers.get("Host") or ""
+        self.close_connection = True
+        if self.command in ("GET", "HEAD") and re.fullmatch(r"[A-Za-z0-9.-]+", host) and re.fullmatch(r"/[!-~]*", self.path):
+            return self.send(301, b"", "text/plain", Location=f"https://{host}{self.path}")
+        raise Problem(403, "Use https")
+
+    # ---- signing in
+    def auth(self, what):
+        if not AUTH:
+            raise Problem(404, "There's no signing in on this one")
+        b = self.json_body(8192)
+        if what == "logout":
+            accounts.end_session(self.token())
+            return self.send(200, {"ok": True}, **self.cookie(""))
+        name, ip = accounts.clean_name(b.get("user")), "ip:" + self.visitor()
+        shown = name if accounts.NAME_RE.fullmatch(name) else "?"
+        keys = [ip, "name:" + shown] if what == "login" else [ip]
+        wait = accounts.wait_for(*keys)
+        if wait:
+            raise Problem(429, f"Too many tries. Wait {wait} seconds")
+        if what == "login":
+            if not accounts.verify(name, b.get("password")):
+                accounts.failed(*keys)
+                print(f"[sign-in] wrong name or password for '{shown}' from {ip[3:]}", flush=True)
+                raise Problem(403, "That user name and password don't go together")
+        elif what == "setup":
+            if accounts.has_users():
+                raise Problem(403, "This Ratsnest is already set up. Sign in instead")
+            if not accounts.right_setup_code(b.get("code")):
+                accounts.failed(ip)
+                raise Problem(403, "That isn't the setup code. It's in the server's log")
+            name = accounts.first_admin(name, b.get("password"), b.get("display"))
+            print(f"[sign-in] admin account '{name}' made", flush=True)
+        elif what in ("invite", "join"):
+            try:
+                inv = accounts.open_invite(b.get("token"))
+            except accounts.Refused:
+                accounts.failed(ip)
+                raise
+            if what == "invite":      # is this link still good?
+                return self.send(200, {"by": accounts.me(inv["by"])["display"] if accounts.role(inv["by"]) else "", "role": accounts.ROLES[inv["role"]]})
+            name = accounts.accept(b.get("token"), name, b.get("password"), b.get("display"))
+            print(f"[sign-in] '{name}' joined from an invite link", flush=True)
+        else:
+            raise Problem(404, "Not found")
+        accounts.succeeded(*keys)
+        self.send(200, accounts.me(name), **self.cookie(accounts.start_session(name)))
+
+    def allow(self, *roles):
+        if AUTH and accounts.role(self.user) not in roles:
+            raise Problem(403, "You can look at this Ratsnest but not change it" if "editor" in roles else "Only an admin can do that")
+
+    def people(self, method, path):
+        """accounts: your own password, and for admins everyone else's"""
+        if path == "/api/me/password" and method == "POST":
+            b, key = self.json_body(8192), "name:" + self.user
+            if accounts.wait_for(key):
+                raise Problem(429, f"Too many tries. Wait {accounts.wait_for(key)} seconds")
+            if not accounts.verify(self.user, b.get("old")):
+                accounts.failed(key)
+                raise Problem(400, "Your current password isn't right")
+            accounts.set_password(self.user, b.get("password"))
+            return self.send(200, {"ok": True}, **self.cookie(accounts.start_session(self.user)))
+        self.allow("admin")
+        name = path[len("/api/people/"):]
+        if path == "/api/people" and method == "GET":
+            return self.send(200, {"people": accounts.people(), "invites": accounts.invites()})
+        if path == "/api/invites" and method == "POST":
+            b = self.json_body(8192)
+            return self.send(201, {"token": accounts.invite(self.user, b.get("role"), b.get("note"))})
+        if path.startswith("/api/invites/") and method == "DELETE":
+            accounts.withdraw(path[len("/api/invites/"):])
+            return self.send(200, {"ok": True})
+        if path.startswith("/api/people/") and method == "PUT":
+            b = self.json_body(8192)
+            if "role" in b:
+                accounts.set_role(name, b["role"])
+            if "password" in b:
+                accounts.set_password(name, b["password"])
+            return self.send(200, {"ok": True})
+        if path.startswith("/api/people/") and method == "DELETE":
+            accounts.remove(name)
+            return self.send(200, {"ok": True})
+        raise Problem(404, "Not found")
+
     def route(self, method, path):
         get = method in ("GET", "HEAD")
+        if path == "/api/me" and get:
+            return self.send(200, {"auth": True, **accounts.me(self.user)} if AUTH else {"auth": False, "role": "admin"})
+        if AUTH and path.startswith(("/api/me/", "/api/people", "/api/invites")):
+            return self.people(method, path)
+        if not get:
+            self.allow(*(("admin",) if method == "DELETE" else ("admin", "editor")))
         if path == "/api/sites":
             if get:
-                return self.send(200, list_sites(), Cache_Control="no-store")
+                return self.send(200, list_sites())
             if method == "POST":
                 return self.send(201, create_site(self.json_body().get("data")))
         elif path.startswith("/api/sites/"):
             sid = path[len("/api/sites/"):]
             if get:
-                return self.send(200, read_site(sid), Cache_Control="no-store")
+                return self.send(200, read_site(sid))
             if method == "PUT":
                 b = self.json_body()
                 return self.send(200, save_site(sid, b.get("rev"), b.get("data")))
@@ -296,17 +453,53 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"     # on Windows this would let a second copy share the port
 
 
-def main():
+def check_folder():
     try:
-        srv = Server(("127.0.0.1", PORT), Handler)
-    except OSError:
-        sys.exit(f"Port {PORT} is taken: Ratsnest may already be running at http://localhost:{PORT}")
+        os.makedirs(DATA, exist_ok=True)
+        probe = os.path.join(DATA, ".write-test")
+        with open(probe, "w") as f:
+            f.write("ok")
+        os.remove(probe)
+    except OSError as e:
+        uid = os.getuid() if hasattr(os, "getuid") else "?"
+        sys.exit(f"The data folder {DATA} isn't writable ({e}).\n"
+                 f"Give it to user id {uid}, or set `user:` in docker-compose.yml to the folder owner's uid:gid.")
+
+
+def first_account():
+    if not accounts.setup_code:
+        return
+    name, password = os.environ.get("RATSNEST_ADMIN_USER"), os.environ.get("RATSNEST_ADMIN_PASSWORD")
+    if name and password:
+        try:
+            print(f"Made the admin account '{accounts.first_admin(name, password)}' from RATSNEST_ADMIN_USER", flush=True)
+        except accounts.Refused as e:
+            sys.exit(f"RATSNEST_ADMIN_USER / RATSNEST_ADMIN_PASSWORD: {e}")
+    else:
+        print("=" * 64 + f"\n  First-time setup: open the site and enter this setup code: {accounts.setup_code}\n" + "=" * 64, flush=True)
+
+
+def main():
+    check_folder()
+    if AUTH:
+        accounts.init(DATA)
+        first_account()
+    try:
+        srv = Server((HOST, PORT), Handler)
+    except OSError as e:
+        sys.exit(f"Port {PORT} is taken: Ratsnest may already be running at http://localhost:{PORT}  ({e})")
     libs.warm()
-    print(f"Ratsnest is at http://localhost:{PORT}  (data in {DATA})", flush=True)
+    print(f"Ratsnest is at http://localhost:{PORT}  (data in {DATA}, {'with sign-in' if AUTH else 'this computer only'})", flush=True)
+    # Docker stops a container with SIGTERM: stop taking requests, let a save that's being written finish, then go
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    srv.server_close()
+    for lock in (_lock, accounts._lock):
+        lock.acquire(timeout=5)
+    print("Ratsnest stopped.", flush=True)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ function draw() {
   if (k === last && name && focus.matches('textarea, input:not([type=checkbox])') && focus.value !== focus.defaultValue) return;     // half-typed: leave it be
   el.innerHTML = tab === 'page' ? pagePanel() : !s ? site() : s.cable ? cable(s.cable) : s.port ? port(s) : s.dev ? device(s.dev) : s.rack ? rack(s.rack) : room(s.room);
   $$('textarea', el).forEach(grow);
+  if (S.ro) $$('input, select, textarea', el).forEach(x => { x.disabled = true; });
   if (k === last) { el.scrollTop = top; if (name) el.querySelector(`[name="${CSS.escape(name)}"]`)?.focus(); } else el.scrollTop = 0;
   last = k;
 }

@@ -17,6 +17,7 @@ export function initLeft() {
   $('#lefttabs').innerHTML = TABS.map(([k, name]) => `<button type="button" data-t="${k}"><span>${name}</span><i class="n hidden"></i></button>`).join('');
   $('#lefttabs').addEventListener('click', e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t) showLeft(t); });
   on('open site', draw);
+  if (S.ro) { document.body.classList.add('ro'); if (tab === 'add') tab = 'map'; }
   on('select', () => { if (tab === 'map') draw(); });
   on('pages tabs', () => { if (tab === 'pages') draw(); });
   const el = $('#leftpanel');

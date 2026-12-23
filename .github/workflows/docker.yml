@@ -1,0 +1,81 @@
+# Runs the tests, then builds the container image on every push to main and publishes it as ghcr.io/<owner>/<repo>:latest (Intel/AMD and
+# ARM). Before publishing, the image is started once to see that it answers and asks for a sign-in. Pull requests only run the tests.
+name: Build container image
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python tests/test_server.py
+      - run: npm test
+
+  build:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build it for this machine
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ratsnest:try
+          cache-from: type=gha
+
+      - name: Start it and look
+        run: |
+          docker run -d --name try --cap-drop ALL --security-opt no-new-privileges:true -p 8770:8770 ratsnest:try
+          for i in $(seq 20); do curl -fsS localhost:8770/api/health && break; sleep 1; done
+          docker logs try
+          docker logs try 2>&1 | grep -q "setup code"
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8770/api/sites)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8770/login.html)" = 200
+          time docker stop try
+          docker logs try 2>&1 | grep -q "Ratsnest stopped."
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image name (lowercase)
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.name.outputs.image }}:latest
+            ${{ steps.name.outputs.image }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

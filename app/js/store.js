@@ -2,7 +2,7 @@
 import { $, emit, on, prefs, toast, uid } from './core.js';
 import { indexOf, links, simulate } from './net.js';
 
-export const S = { id: null, rev: 0, site: null, ix: null, sel: null, gone: new Set(), path: false, save: 'saved' };
+export const S = { id: null, rev: 0, site: null, ix: null, sel: null, gone: new Set(), path: false, save: 'saved', me: { role: 'admin' }, ro: false };      // me: who's signed in; ro: they may only look
 const HARDWARE = ['name', 'rooms', 'racks', 'devices', 'cables', 'models', 'vlans'];
 
 export async function api(method, path, body) {
@@ -39,11 +39,14 @@ export function exists(s) {
 }
 
 // ------------------------------------------------------------ changing it
+/** true, and says so, for somebody who may only look */
+export function looking() { if (S.ro) toast('You can look at this but not change it'); return S.ro; }
 const undoStack = [], redoStack = [];
 const shot = () => JSON.stringify(Object.fromEntries(HARDWARE.map(k => [k, S.site[k]])));
 let lastTag = '', lastAt = 0;
 /** change the hardware: fn(site). Edits with the same tag in a row (typing in one box) undo as one. */
 export function edit(fn, tag = '') {
+  if (looking()) return emit('site');      // puts back whatever a field shows
   const before = shot();
   fn(S.site);
   if (shot() === before) return;
@@ -58,6 +61,7 @@ function changed() {
   reindex(); saveSoon(); emit('site');
 }
 export function undo(redo = false) {
+  if (looking()) return;
   const [from, to] = redo ? [redoStack, undoStack] : [undoStack, redoStack];
   if (!from.length) return toast(redo ? 'Nothing to redo' : 'Nothing to undo');
   to.push(shot());
@@ -66,7 +70,7 @@ export function undo(redo = false) {
   changed();
 }
 /** change pages; they have their own undo (the editor's, and each page's history) */
-export function editPages(fn) { fn(S.site.pages); saveSoon(); emit('pages'); }
+export function editPages(fn) { if (looking()) return; fn(S.site.pages); saveSoon(); emit('pages'); }
 
 export function select(sel, how = {}) {
   S.sel = sel && exists(sel) ? sel : null;
@@ -75,7 +79,7 @@ export function select(sel, how = {}) {
 }
 export function removeSel() {
   const s = S.sel;
-  if (!s) return;
+  if (!s || looking()) return;
   const undoIt = (text) => toast(text, { label: 'Undo', run: () => undo() });
   if (s.cable) { edit(x => { x.cables = x.cables.filter(c => c.id !== s.cable); }); return undoIt('Cable removed'); }
   if (s.dev) { const n = S.ix.dev.get(s.dev).name, wired = S.site.cables.some(c => c.a.d === s.dev || c.b.d === s.dev); edit(x => dropDevices(x, new Set([s.dev]))); return undoIt(`${n}${wired ? ' and its cables' : ''} removed`); }
@@ -104,12 +108,13 @@ export function newPage({ title = '', body = '', parent = null } = {}) {
 /** save a page's text; what it was before goes in its history (edits within ten minutes count as one) */
 export function writePage(id, patch) {
   const p = pageOf(id);
-  if (!p || Object.entries(patch).every(([k, v]) => p[k] === v)) return;
+  if (!p || S.ro || Object.entries(patch).every(([k, v]) => p[k] === v)) return;
   const now = new Date(), last = p.history?.[0];
   if (p.body && (!last || now - new Date(last.at) > 6e5) && patch.body !== undefined) p.history = [{ at: now.toISOString(), was: p.updated, title: p.title, body: p.body }, ...(p.history || [])].slice(0, 40);
   editPages(() => Object.assign(p, patch, { updated: now.toISOString() }));
 }
 export function removePage(id) {
+  if (looking()) return;
   const all = [...S.site.pages], gone = new Set([id]);
   for (let n = 0; n !== gone.size;) { n = gone.size; for (const p of all) if (gone.has(p.parent)) gone.add(p.id); }
   const title = pageOf(id).title || 'Untitled', lost = all.filter(p => gone.has(p.id));
@@ -141,12 +146,14 @@ export async function flush() {
   if (!dirty || stuck) return;
   dirty = false;
   const id = S.id;
-  say('saving');
+  if (S.save !== 'signedout') say('saving');
   busy = api('PUT', '/api/sites/' + encodeURIComponent(id), { rev: S.rev, data: S.site })
     .then(({ rev }) => { if (S.id === id) S.rev = rev; say(dirty ? 'unsaved' : 'saved'); })
     .catch(e => {
       dirty = true;
-      if (e.status === 409) { stuck = true; say('conflict'); emit('conflict', e.rev); } else { say('offline'); timer = setTimeout(flush, 5000); }
+      if (e.status === 409) { stuck = true; say('conflict'); emit('conflict', e.rev); }
+      else if (e.status === 401) { if (S.save !== 'signedout') emit('signedout'); say('signedout'); timer = setTimeout(flush, 5000); }      // keeps trying: they sign in again in another tab
+      else if (e.status === 403) { stuck = true; say('refused'); } else { say('offline'); timer = setTimeout(flush, 5000); }
     }).finally(() => { busy = null; });
   await busy;
 }

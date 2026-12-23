@@ -2,7 +2,7 @@
 import { $, $$, I, emit, esc, h, ic, on, prefs, toast, uid } from './core.js';
 import { CABLE_TYPES, JACKETS, fits, isRacked, portOf } from './catalog.js';
 import { key, outage, pathOut, simulate, trace, traceCable, trust } from './net.js';
-import { S, edit, freeName, mentions, select } from './store.js';
+import { S, edit, freeName, looking, mentions, select } from './store.js';
 import { Viewer } from './viewer.js';
 import { cableName, devName, go, portLabel, portState } from './ui/bits.js';
 
@@ -109,6 +109,7 @@ function tipFor(t) {
 
 // ------------------------------------------------------------ connecting
 export function startWire(dev, port) {
+  if (looking()) return;
   if (S.ix.at.has(key(dev, port))) return toast('That port already has a cable');
   stopModes();
   modes.wire = { dev, port };
@@ -138,7 +139,7 @@ export function finishWire(to) {
 }
 
 // ------------------------------------------------------------ placing
-export function startPlace(what) { stopModes(); view?.place(what); emit('pane3d'); look(); }
+export function startPlace(what) { if (looking()) return; stopModes(); view?.place(what); emit('pane3d'); look(); }
 function placed(spot, what) {
   if (!spot) return toast(what.kind === 'room' ? 'A bit bigger: click the opposite corner' : isRacked(what.model || { u: 1 }) ? 'It doesn\'t fit there. Point at an empty space in a rack' : 'Click somewhere on the floor');
   view.cancel();

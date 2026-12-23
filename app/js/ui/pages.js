@@ -2,7 +2,7 @@
 import { $, $$, I, KIND_ICON, dialog, emit, esc, h, ic, menu, on, toast, when } from '../core.js';
 import { INFRA, portsOf } from '../catalog.js';
 import { trust } from '../net.js';
-import { S, api, kids, newPage, pageOf, removePage, writePage } from '../store.js';
+import { S, api, kids, looking, newPage, pageOf, removePage, writePage } from '../store.js';
 import { live, mdHtml, pageEditor } from '../editor.js';
 import { view } from '../scene.js';
 import { TRUST, cableName, connectionTable, devName, go, portKey, portLabel, portMap, rackDrawing } from './bits.js';
@@ -76,6 +76,7 @@ export function initPages() {
   $('#doc').addEventListener('click', e => { const v = e.target.closest('[data-view]')?.dataset.view; if (v) { emit('show3d'); view?.setView(v.split(',').map(Number)); } });
 }
 export function createPage(o = {}) {
+  if (looking()) return null;
   const p = newPage(o);
   openTab(p.id);
   $('.nb-title')?.focus();
@@ -83,6 +84,7 @@ export function createPage(o = {}) {
 }
 /** a page about a device, with its port map already in it */
 export function pageFor(dev) {
+  if (looking()) return;
   const d = S.ix.dev.get(dev);
   createPage({ title: d.name, body: `[[dev:${dev}|${clean(d.name)}]] is \n\n{{ports:${dev}|${clean(d.name)}}}\n\n## Good to know\n` });
   ed?.focus(false);
@@ -106,8 +108,8 @@ function drawPage() {
   box.innerHTML = '';
   const el = h(`<article class="nb-page"><div class="nb-top"><nav class="crumbs" aria-label="Where this page is"></nav><span class="spacer"></span><span class="nb-when"></span>
     <button type="button" class="hbtn" data-a="history" title="Earlier versions">${I.history}</button><button type="button" class="hbtn" data-a="more" title="More">${I.dots}</button></div>
-    ${old ? `<div class="old-bar"><span>How it was ${esc(new Date(old.was || old.at).toLocaleString(undefined, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}</span><span class="spacer"></span><button type="button" class="btn sm" data-a="now">Back to now</button><button type="button" class="btn sm primary" data-a="restore">Restore this version</button></div>` : ''}
-    <textarea class="nb-title" rows="1" placeholder="Untitled" aria-label="Page title"${old ? ' readonly' : ''}></textarea></article>`);
+    ${old ? `<div class="old-bar"><span>How it was ${esc(new Date(old.was || old.at).toLocaleString(undefined, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}</span><span class="spacer"></span><button type="button" class="btn sm" data-a="now">Back to now</button>${S.ro ? '' : '<button type="button" class="btn sm primary" data-a="restore">Restore this version</button>'}</div>` : ''}
+    <textarea class="nb-title" rows="1" placeholder="Untitled" aria-label="Page title"${old || S.ro ? ' readonly' : ''}></textarea></article>`);
   const title = $('.nb-title', el), id = p.id, fit = () => { title.style.height = 'auto'; title.style.height = title.scrollHeight + 'px'; };
   title.value = old ? old.title : p.title;
   title.oninput = () => { title.value = title.value.replace(/\n/g, ' '); fit(); writePage(id, { title: title.value.trim() }); };
@@ -115,10 +117,10 @@ function drawPage() {
   el.addEventListener('click', e => act(e.target.closest('[data-a]')?.dataset.a, e));
   box.append(el);
   fit();
-  ed = pageEditor(el, { body: old ? old.body : p.body, editable: !old, onChange: (md) => writePage(id, { body: md }) });
+  ed = pageEditor(el, { body: old ? old.body : p.body, editable: !old && !S.ro, onChange: (md) => writePage(id, { body: md }) });
   const sub = kids(id);
   if (!old && sub.length) el.append(h(`<section class="subpages"><h2>Pages under this one</h2>${sub.map(k => `<button type="button" ${go('pg', k.id)}>${ic('page')}<span>${esc(k.title || 'Untitled')}</span><small>${esc(when(k.updated))}</small></button>`).join('')}</section>`));
-  if (!old && !p.body) el.append(templatePicker(id));
+  if (!old && !p.body && !S.ro) el.append(templatePicker(id));
   crumbs();
   stamp();
 }

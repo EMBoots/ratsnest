@@ -1,0 +1,36 @@
+# Ratsnest stack for Portainer (Stacks > Add stack > Web editor: paste this file).
+# Set these under "Environment variables" in Portainer (see docs/HOSTING.md):
+#   TUNNEL_TOKEN        token of the Cloudflare Tunnel made for Ratsnest (Zero Trust > Networks > Tunnels)
+#   RATSNEST_DATA_DIR   NAS folder for accounts, sites and pictures   e.g. /volume1/docker/ratsnest/data
+#   RATSNEST_LAN_PORT   optional: port for http://<NAS-IP>:<port> on your home network (default 8770)
+
+services:
+  ratsnest:
+    image: ghcr.io/emboots/ratsnest:latest
+    container_name: ratsnest
+    restart: unless-stopped
+    environment:
+      TZ: America/New_York
+      # Optional: make the admin account on first start instead of using the setup code from the log.
+      # Remove these two lines again after the first start.
+      # RATSNEST_ADMIN_USER: frank
+      # RATSNEST_ADMIN_PASSWORD: change-this-now
+    volumes:
+      - ${RATSNEST_DATA_DIR:-/volume1/docker/ratsnest/data}:/data
+    ports:
+      - "${RATSNEST_LAN_PORT:-8770}:8770"
+    # The app runs as user id 1000 inside the container. If the log says the data folder isn't writable,
+    # either give the folder to uid 1000 or set this to the folder owner's uid:gid:
+    # user: "1026:100"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: ratsnest-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on:
+      - ratsnest

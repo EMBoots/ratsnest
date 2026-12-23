@@ -7,6 +7,7 @@ A 3D network map with linked documentation. A sibling of Peeg (https://github.co
 python server.py                        # http://localhost:8770 (RATSNEST_PORT, RATSNEST_DATA to change)
 npm test                                # tracing, outages, checks (Node's own runner, no packages)
 python tests/test_server.py             # the server, on a spare port with throwaway data
+$env:RATSNEST_AUTH=1; $env:RATSNEST_PORT=8771; $env:RATSNEST_DATA="$env:TEMP\rn"; python server.py   # try hosted mode here
 ```
 
 ## Ground rules
@@ -15,12 +16,19 @@ python tests/test_server.py             # the server, on a spare port with throw
 - **Escape** every stored value that goes into HTML with `esc()`. Markdown goes through `mdHtml` (DOMPurify). No inline scripts: the CSP blocks them.
 - **No emojis in the UI.** Line icons are in `I` (`core.js`). Colours only through the CSS variables, so both themes work.
 - **Change hardware through `edit()`** and pages through `editPages()`/`writePage()` in `store.js`, or undo and saving miss it.
+- **Hosted, everything needs a sign-in** except what `PUBLIC` in `server.py` lists. Anything other than `RATSNEST_HOST=127.0.0.1` turns it on.
+  New routes that write go through `allow()`; in the browser, `S.ro` / `looking()` is the look-only role. The server has the last word.
+- A new `.py` module goes in the Dockerfile's `COPY` line too (a test checks).
+- Commits and PRs carry no AI co-author or "generated with" lines.
 - The owner's sites are in `data/`. Test in a site you make yourself, and clean up after.
 
 ## Where things are
 | File | |
 |---|---|
 | `server.py`, `libs.py` | saving with revisions, uploads, static files; library cache |
+| `accounts.py` | people, roles, invite links, sign-ins, slowing down guesses |
+| `Dockerfile`, `docker-compose.yml`, `.github/` | the image, the Portainer stack, the build (`docs/HOSTING.md`) |
+| `app/js/login.js`, `app/js/ui/account.js` | the sign-in page; the account menu and People |
 | `app/js/catalog.js` | device models and where their ports are |
 | `app/js/net.js` | no DOM: tracing, outage simulation, weak spots, checks |
 | `app/js/viewer.js`, `shapes.js` | Three.js: building the scene, picking, placing, camera |

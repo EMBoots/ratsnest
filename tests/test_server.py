@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 tmp = tempfile.TemporaryDirectory()
 os.environ["RATSNEST_DATA"] = tmp.name
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import accounts  # noqa: E402
 import server  # noqa: E402
 
 srv = server.Server(("127.0.0.1", 0), server.Handler)
@@ -110,6 +112,137 @@ class Files(unittest.TestCase):
     def test_html_and_svg_are_refused(self):
         for b in (b"<html><script>1</script>", b"<svg xmlns='http://www.w3.org/2000/svg'/>", b""):
             self.assertEqual(call("POST", "/api/files", b, raw=True)[0], 415)
+
+
+class Hosted(unittest.TestCase):
+    """RATSNEST_HOST=0.0.0.0, as in Docker: everybody signs in"""
+    PW = "correct horse 9"
+
+    def setUp(self):
+        for n in ("accounts.json", "sessions.json"):
+            if os.path.exists(os.path.join(tmp.name, n)):
+                os.remove(os.path.join(tmp.name, n))
+        server.AUTH = True
+        accounts.init(tmp.name)
+        self.admin = self.sign("setup", {"code": accounts.setup_code, "user": "Boss", "password": self.PW})
+
+    def tearDown(self):
+        server.AUTH = False
+
+    def sign(self, what, body, **headers):
+        code, got, r = call("POST", "/api/auth/" + what, body, headers)
+        self.assertEqual(code, 200, got)
+        return {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
+
+    def join(self, role, name):
+        token = call("POST", "/api/invites", {"role": role}, self.admin)[1]["token"]
+        return token, self.sign("join", {"token": token, "user": name, "password": self.PW})
+
+    def test_nothing_without_signing_in(self):
+        for m, p in (("GET", "/api/sites"), ("GET", "/api/me"), ("GET", "/api/people"), ("GET", "/files/" + "a" * 24 + ".png"), ("POST", "/api/sites"), ("POST", "/api/files"),
+                     ("PUT", "/api/sites/x"), ("DELETE", "/api/sites/x"), ("GET", "/css/../api/sites"), ("GET", "//api/sites"), ("GET", "/%61pi/sites")):
+            code, body, _ = call(m, p, {} if m != "GET" else None)
+            self.assertIn(code, (302, 401, 404), (m, p))
+            self.assertNotIsInstance(body, list)
+        code, _, r = call("GET", "/")
+        self.assertEqual((code, r.getheader("Location")), (302, "/login.html"))
+        self.assertEqual(call("GET", "/login.html")[0], 200)
+        self.assertEqual(call("GET", "/api/health", headers={"Host": "127.0.0.1"})[1], {"ok": True})
+
+    def test_setup_happens_once_and_needs_the_code(self):
+        self.assertIsNone(accounts.setup_code)
+        self.assertEqual(call("POST", "/api/auth/setup", {"code": "", "user": "evil", "password": self.PW})[0], 403)
+        os.remove(os.path.join(tmp.name, "accounts.json"))
+        accounts.init(tmp.name)
+        self.assertEqual(call("POST", "/api/auth/setup", {"code": "AAAA-AAAA", "user": "evil", "password": self.PW})[0], 403)
+        self.assertFalse(accounts.has_users())
+
+    def test_a_damaged_accounts_file_does_not_reopen_setup(self):
+        with open(os.path.join(tmp.name, "accounts.json"), "w") as f:
+            f.write("{oops")
+        with self.assertRaises(ValueError):
+            accounts.init(tmp.name)
+
+    def test_only_hashes_are_stored(self):
+        token, cookie = self.join("editor", "pat")
+        text = ""
+        for n in ("accounts.json", "sessions.json"):
+            with open(os.path.join(tmp.name, n), encoding="utf-8") as f:
+                text += f.read()
+        for secret in (self.PW, token, cookie["Cookie"].split("=")[1]):
+            self.assertNotIn(secret, text)
+
+    def test_roles(self):
+        _, look = self.join("viewer", "vi")
+        _, edit = self.join("editor", "ed")
+        sid = call("POST", "/api/sites", {"data": {"name": "Shared"}}, edit)[1]["id"]
+        self.assertEqual(call("GET", f"/api/sites/{sid}", headers=look)[0], 200)
+        for who, m, p, body in ((look, "PUT", f"/api/sites/{sid}", {"rev": 1, "data": {"name": "x"}}), (look, "POST", "/api/sites", {"data": {"name": "x"}}), (look, "POST", "/api/files", {}),
+                                (look, "DELETE", f"/api/sites/{sid}", None), (edit, "DELETE", f"/api/sites/{sid}", None), (edit, "GET", "/api/people", None),
+                                (edit, "POST", "/api/invites", {"role": "admin"}), (edit, "PUT", "/api/people/ed", {"role": "admin"}), (look, "DELETE", "/api/people/boss", None)):
+            self.assertEqual(call(m, p, body, who)[0], 403, (m, p))
+        self.assertEqual(call("PUT", f"/api/sites/{sid}", {"rev": 1, "data": {"name": "Shared"}}, edit)[0], 200)
+        self.assertEqual(call("DELETE", f"/api/sites/{sid}", headers=self.admin)[0], 200)
+
+    def test_invite_works_once_and_can_be_withdrawn(self):
+        token, _ = self.join("viewer", "one")
+        self.assertEqual(call("POST", "/api/auth/join", {"token": token, "user": "two", "password": self.PW})[0], 400)
+        token = call("POST", "/api/invites", {"role": "viewer"}, self.admin)[1]["token"]
+        iid = call("GET", "/api/people", headers=self.admin)[1]["invites"][0]["id"]
+        call("DELETE", f"/api/invites/{iid}", headers=self.admin)
+        self.assertEqual(call("POST", "/api/auth/join", {"token": token, "user": "two", "password": self.PW})[0], 400)
+
+    def test_removing_or_resetting_somebody_signs_them_out(self):
+        for act in (("PUT", {"password": "another one 77"}), ("DELETE", None)):
+            _, c = self.join("editor", "tmp")
+            self.assertEqual(call("GET", "/api/me", headers=c)[0], 200)
+            self.assertEqual(call(act[0], "/api/people/tmp", act[1], self.admin)[0], 200)
+            self.assertEqual(call("GET", "/api/me", headers=c)[0], 401)
+            if act[0] == "PUT":
+                call("DELETE", "/api/people/tmp", headers=self.admin)
+
+    def test_somebody_stays_admin(self):
+        self.assertEqual(call("PUT", "/api/people/boss", {"role": "viewer"}, self.admin)[0], 400)
+        self.assertEqual(call("DELETE", "/api/people/boss", headers=self.admin)[0], 400)
+
+    def test_password_change_and_sign_out(self):
+        self.assertEqual(call("POST", "/api/me/password", {"old": "wrong", "password": "a new one 123"}, self.admin)[0], 400)
+        code, _, r = call("POST", "/api/me/password", {"old": self.PW, "password": "a new one 123"}, self.admin)
+        now = {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
+        self.assertEqual((code, call("GET", "/api/me", headers=self.admin)[0], call("GET", "/api/me", headers=now)[0]), (200, 401, 200))
+        call("POST", "/api/auth/logout", {}, now)
+        self.assertEqual(call("GET", "/api/me", headers=now)[0], 401)
+
+    def test_guessing_gets_slower(self):
+        codes = [call("POST", "/api/auth/login", {"user": "boss", "password": "guess %d" % i})[0] for i in range(6)]
+        self.assertEqual(codes, [403] * 5 + [429])
+        self.assertEqual(call("POST", "/api/auth/login", {"user": "boss", "password": self.PW}, {"CF-Connecting-IP": "203.0.113.9"})[0], 429)
+        accounts._fails.clear()
+        self.sign("login", {"user": "BOSS ", "password": self.PW})
+
+    def test_behind_the_tunnel(self):
+        code, _, r = call("GET", "/x?y=1", headers={"Host": "map.example", "X-Forwarded-Proto": "http"})
+        self.assertEqual((code, r.getheader("Location")), (301, "https://map.example/x?y=1"))
+        self.assertEqual(call("POST", "/api/auth/login", {}, {"Host": "map.example", "X-Forwarded-Proto": "http"})[0], 403)
+        code, _, r = call("POST", "/api/auth/login", {"user": "boss", "password": self.PW}, {"Host": "map.example", "X-Forwarded-Proto": "https"})
+        self.assertEqual(code, 200)
+        for part in ("HttpOnly", "Secure", "SameSite=Lax"):
+            self.assertIn(part, r.getheader("Set-Cookie"))
+        self.assertIn("max-age", r.getheader("Strict-Transport-Security"))
+
+    def test_odd_input(self):
+        for b in ({"user": None}, {"user": {"a": 1}, "password": []}, {"user": "boss", "password": "x" * 5000}, {}):
+            self.assertIn(call("POST", "/api/auth/login", b)[0], (403, 429))
+        self.assertEqual(call("POST", "/api/auth/login", b"[" * 5000, raw=True)[0], 400)
+        self.assertEqual(call("POST", "/api/auth/login", b"x" * 9000, raw=True)[0], 413)
+
+
+class Image(unittest.TestCase):
+    def test_dockerfile_copies_every_module(self):
+        root = server.ROOT
+        with open(os.path.join(root, "Dockerfile"), encoding="utf-8") as f:
+            copied = set(re.search(r"^COPY (.*\.py) \./$", f.read(), re.M).group(1).split())
+        self.assertEqual(copied, {n for n in os.listdir(root) if n.endswith(".py")})
 
 
 if __name__ == "__main__":

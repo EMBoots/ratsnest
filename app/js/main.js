@@ -8,6 +8,7 @@ import { duplicateSel, initProps, moveSel, show } from './ui/props.js';
 import { createPage, flushPage, initPages } from './ui/pages.js';
 import { initTabs, openTab, setMode, show3d } from './ui/tabs.js';
 import { closeSearch, openSearch, setCommands } from './ui/search.js';
+import { meMenu, signedOut, whoAmI } from './ui/account.js';
 
 const body = document.body;
 
@@ -18,14 +19,15 @@ async function newSite(data) {
 }
 const askName = () => dialog('New site', '<label class="f">What\'s it called?<input name="name" required maxlength="80" placeholder="Main office"></label>', [{ label: 'Cancel' }, { label: 'Make it', primary: true, run: async (f) => { const n = f.elements.name.value.trim(); if (!n) return false; try { await newSite(blankSite(n)); showLeft('map'); } catch (e) { toast(e.message); return false; } } }]);
 async function siteMenu(at) {
+  const can = !S.ro, admin = S.me.role === 'admin';
   let list = [];
   try { list = await api('GET', '/api/sites'); } catch (e) { toast(`Can't list the sites: ${e.message}`); }
   menu(at, [{ head: 'Sites' }, ...list.map(s => ({ label: s.name, on: s.id === S.id, sc: `${s.devices}`, run: () => s.id !== S.id && openSite(s.id).catch(e => toast(e.message)) })), '-',
-    { label: 'New site…', icon: 'plus', run: askName },
-    { label: 'New copy of the demo', icon: 'home', run: () => newSite(demoSite()).catch(e => toast(e.message)) },
-    { label: 'Bring in a site file…', icon: 'up', run: importSite },
-    { label: 'Save this site as a file', icon: 'down', run: () => { flushPage(); download(`${S.id}.ratsnest.json`, JSON.stringify(S.site, null, 1)); } }, '-',
-    { label: 'Delete this site…', icon: 'trash', danger: true, run: () => dialog(`Delete ${S.site.name}?`, '<p>It goes to the trash folder next to the app\'s data, so it can be put back by hand.</p>', [{ label: 'Keep it' }, { label: 'Delete', danger: true, run: async () => { try { await api('DELETE', '/api/sites/' + S.id); await boot(true); } catch (e) { toast(e.message); } } }]) }]);
+    can && { label: 'New site…', icon: 'plus', run: askName },
+    can && { label: 'New copy of the demo', icon: 'home', run: () => newSite(demoSite()).catch(e => toast(e.message)) },
+    can && { label: 'Bring in a site file…', icon: 'up', run: importSite },
+    { label: 'Save this site as a file', icon: 'down', run: () => { flushPage(); download(`${S.id}.ratsnest.json`, JSON.stringify(S.site, null, 1)); } }, admin && '-',
+    admin && { label: 'Delete this site…', icon: 'trash', danger: true, run: () => dialog(`Delete ${S.site.name}?`, '<p>It goes to the trash folder next to the app\'s data, so it can be put back by hand.</p>', [{ label: 'Keep it' }, { label: 'Delete', danger: true, run: async () => { try { await api('DELETE', '/api/sites/' + S.id); await boot(true); } catch (e) { toast(e.message); } } }]) }]);
 }
 function importSite() {
   const inp = document.createElement('input');
@@ -46,6 +48,7 @@ async function boot(fresh) {
   try {
     const list = await api('GET', '/api/sites');
     const id = !fresh && list.find(s => s.id === prefs.get('site'))?.id || list[0]?.id;
+    if (!id && S.ro) throw new Error('There\'s no site here yet. Somebody who can edit has to make one.');
     if (id) await openSite(id); else await newSite(demoSite());
     body.classList.remove('loading');
   } catch (e) {
@@ -121,6 +124,7 @@ function splits() {
 // ------------------------------------------------------------ go
 $('#modes').innerHTML = `<button type="button" data-mode="3d" title="Only the 3D view">${I.mesh}3D</button><button type="button" data-mode="split" title="3D and page side by side">${I.split}Both</button><button type="button" data-mode="doc" title="Only the page">${I.page}Page</button>`;
 splits();
+await whoAmI().catch(() => {});      // before the panels: somebody who may only look gets fewer buttons
 initTabs();
 initScene();
 initLeft();
@@ -129,7 +133,7 @@ initProps();
 setCommands(() => COMMANDS);
 document.addEventListener('click', e => {
   const m = e.target.closest('[data-menu]');
-  if (m) return m.dataset.menu === 'site' ? siteMenu(m) : menu(m, MENUS[m.dataset.menu]());
+  if (m) return m.dataset.menu === 'site' ? siteMenu(m) : m.dataset.menu === 'me' ? meMenu(m) : menu(m, MENUS[m.dataset.menu]());
   const pane = e.target.closest('[data-show]')?.dataset.show;
   if (pane) { body.dataset.pane = pane; return; }
   const g = e.target.closest('[data-go]');
@@ -146,7 +150,8 @@ on('show3d', show3d);
 on('pane3d', () => { show3d(); body.dataset.pane = 'center'; });
 on('open site', () => { $('#sitename').textContent = S.site.name; document.title = `${S.site.name} · Ratsnest`; });
 on('open', () => { closeSearch(); });
-on('save', () => { const el = $('#save'), s = S.save; el.dataset.s = s; el.textContent = { saved: 'Saved', saving: 'Saving', unsaved: 'Saving', offline: 'Not saved: is the server running?', conflict: 'Changed in another window' }[s]; });
+on('save', () => { const el = $('#save'), s = S.save; el.dataset.s = s; el.textContent = { saved: 'Saved', saving: 'Saving', unsaved: 'Saving', offline: 'Not saved: is the server running?', conflict: 'Changed in another window', signedout: 'Signed out: not saved', refused: 'You may only look: not saved' }[s]; });
+on('signedout', signedOut);
 on('conflict', (rev) => dialog('Changed in another window', '<p>This site was saved from somewhere else since you opened it. Only one version can stay.</p>', [{ label: 'Take the other version', run: () => { resolveConflict(rev, false); } }, { label: 'Keep mine', primary: true, run: () => { resolveConflict(rev, true); } }]));
 document.fonts.ready.then(() => Promise.all(["600 12px 'Atkinson Hyperlegible Mono'", "600 12px 'Atkinson Hyperlegible Next'"].map(f => document.fonts.load(f)))).catch(() => {}).then(() => boot());
 Object.assign(window, { ratsnest: { S, get view() { return view; }, setMode } });      // for poking at it from the console
